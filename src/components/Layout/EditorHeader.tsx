@@ -174,13 +174,13 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
             </IconButton>
 
             <div className="flex items-center gap-2 shrink-0">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#c8ff00] to-[#00d4aa] flex items-center justify-center text-[#0a0a0f] shadow-[0_4px_14px_rgba(0,212,170,0.25)]">
+                <div className="w-8 h-8 rounded-xl bg-red-600 flex items-center justify-center text-white shadow-[0_4px_14px_rgba(220,38,38,0.25)]">
                     <Layout size={16} />
                 </div>
                 {isXl && (
                     <div className="leading-tight">
                         <div className="text-[13px] font-semibold text-white tracking-tight">Banner Studio</div>
-                        <div className={`text-[9.5px] font-bold tracking-wider ${mode === 'emr' ? 'text-[#c8ff00]' : 'text-[#00d4aa]'}`}>
+                        <div className="text-[9.5px] font-bold tracking-wider text-red-500">
                             {mode === 'emr' ? 'EMR' : 'ANIMATED'}
                         </div>
                     </div>
@@ -232,7 +232,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                                         key={ab.id}
                                         onClick={() => setActiveArtboard(ab.id)}
                                         className={`h-7 shrink-0 px-2.5 rounded-lg text-[11.5px] font-medium tabular-nums transition ${active
-                                            ? 'bg-[#c8ff00] text-[#0a0a0f] shadow-[0_2px_10px_rgba(200,255,0,0.25)]'
+                                            ? 'bg-red-600 text-white shadow-[0_2px_10px_rgba(220,38,38,0.25)]'
                                             : 'text-[#8b8b9e] hover:text-white hover:bg-white/[0.06]'}`}
                                         title={`${ab.label} — ${ab.width}×${ab.height}`}
                                     >
@@ -255,7 +255,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                             className="h-8 inline-flex items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold tabular-nums bg-white/[0.04] border border-white/[0.07] text-white hover:bg-white/[0.08] transition"
                             title="Switch banner size"
                         >
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#c8ff00]" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-red-600" />
                             {activeBoard ? `${activeBoard.width}×${activeBoard.height}` : 'Size'}
                             <ChevronDown size={13} className="text-[#8b8b9e]" />
                         </button>
@@ -265,7 +265,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                                 {artboards.map((ab) => (
                                     <MenuItem
                                         key={ab.id}
-                                        icon={activeArtboardId === ab.id ? <Check size={13} className="text-[#c8ff00]" /> : <span className="inline-block w-[13px]" />}
+                                        icon={activeArtboardId === ab.id ? <Check size={13} className="text-red-500" /> : <span className="inline-block w-[13px]" />}
                                         label={`${ab.width}×${ab.height}`}
                                         hint={ab.label}
                                         onClick={() => { setActiveArtboard(ab.id); setSizesOpen(false); }}

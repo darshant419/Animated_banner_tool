@@ -11,7 +11,7 @@ import { ISIScroll } from './ISIScroll';
 import { ISIOverlay } from './ISIOverlay';
 import { InlineTextEditor } from './InlineTextEditor';
 import { buildMasterTimeline, registerMasterSeeker, unregisterMasterSeeker } from './AnimationHelpers';
-import { getElementBaseState, getElementTransformOffset } from '../../utils/keyframes';
+import { getElementBaseState, getElementTransformOffset, getKeyframeOffset, getRestingElement } from '../../utils/keyframes';
 import { getPiStripStyle } from '../../utils/bannerExport';
 import { buildBannerPackage, zipBannerPackage } from '../../utils/bannerPackage';
 import { buildClickTagPlanForElements, linkKey } from '../../utils/bannerExport';
@@ -30,6 +30,44 @@ const BackgroundImage = ({ src, width, height }: { src: string, width: number, h
 };
 
 const GUIDELINE_OFFSET = 5;
+
+/** Whether one of the element's hand-set keyframes sits under the playhead (their times count from the end of the entrance). */
+const hasKeyframeAt = (el: DesignElement | undefined, playheadTime: number) => {
+  if (!el?.anim?.keyframes?.length) return false;
+  const time = Math.max(0, playheadTime - getKeyframeOffset(el));
+  return el.anim.keyframes.some((k) => Math.abs(k.time - time) < 0.05);
+};
+
+/**
+ * The keyframe a canvas edit writes to. With auto-key on the playhead decides,
+ * so moving the playhead on and editing again records a new keyframe; a
+ * keyframe selected on the timeline is only the target with auto-key off.
+ */
+const keyframeTarget = (
+  elementId: string | null,
+  selected: { elementId: string; keyframeId: string } | null,
+  autoKeyframe: boolean,
+) => (!autoKeyframe && selected && selected.elementId === elementId ? selected.keyframeId : undefined);
+
+const exportStageAtDesignSize = (
+  stage: Konva.Stage,
+  width: number,
+  height: number,
+  pixelRatio: number,
+) => {
+  const originalSize = stage.size();
+  const originalScale = stage.scale();
+  try {
+    stage.scale({ x: 1, y: 1 });
+    stage.size({ width, height });
+    stage.draw();
+    return stage.toDataURL({ pixelRatio });
+  } finally {
+    stage.size(originalSize);
+    stage.scale(originalScale);
+    stage.draw();
+  }
+};
 
 interface ShapeProps {
   el: DesignElement;
@@ -221,6 +259,7 @@ const ElementShape = memo(function ElementShape({
 interface BoardStageProps {
   board: Artboard;
   isActive: boolean;
+  zoom: number;
   registerStage?: (id: string, stage: Konva.Stage | null) => void;
 }
 
@@ -229,7 +268,7 @@ interface BoardStageProps {
  * focused single-size view and for each tile of the multi-size view, so every
  * banner size can be edited without switching away from the others.
  */
-const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, registerStage }) => {
+const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, registerStage }) => {
   const {
     selectedId,
     selectedKeyframe,
@@ -398,13 +437,25 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, registerStage 
 
   // Measure the canvas container position on screen so the inline text
   // editor (portaled to document.body) can position itself relative to
-  // the canvas instead of the document origin.
+  // the canvas instead of the document origin. Re-measure on scroll/resize so
+  // the editor keeps tracking the canvas when the workspace scrolls.
   useLayoutEffect(() => {
     const container = canvasContainerRef.current;
     if (!container) return;
-    const rect = container.getBoundingClientRect();
-    setCanvasOffset({ left: rect.left, top: rect.top });
-  }, [board.width, board.height]);
+    const measure = () => {
+      const rect = container.getBoundingClientRect();
+      const left = rect.left + container.clientLeft;
+      const top = rect.top + container.clientTop;
+      setCanvasOffset((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [board.width, board.height, zoom]);
 
   // Clicking anywhere on a non-focused board makes it the active editing target.
   const activate = useCallback(() => {
@@ -472,8 +523,8 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, registerStage 
     setGuides([]);
     const id = e.target.id();
     const el = elements.find((item) => item.id === id);
-    const targetKf = selectedKeyframe && selectedKeyframe.elementId === id ? selectedKeyframe.keyframeId : undefined;
-    const hasKfAtPlayhead = Boolean(el?.anim?.keyframes?.some((k) => Math.abs(k.time - playheadTime) < 0.05));
+    const targetKf = keyframeTarget(id, selectedKeyframe, autoKeyframe);
+    const hasKfAtPlayhead = hasKeyframeAt(el, playheadTime);
     const isKf = Boolean(targetKf || (autoKeyframe && (playheadTime >= 0 || hasKfAtPlayhead)));
 
     if (isKf) {
@@ -497,8 +548,8 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, registerStage 
     const node = e.target;
     const id = node.id();
     const el = elements.find((item) => item.id === id);
-    const targetKf = selectedKeyframe && selectedKeyframe.elementId === id ? selectedKeyframe.keyframeId : undefined;
-    const hasKfAtPlayhead = Boolean(el?.anim?.keyframes?.some((k) => Math.abs(k.time - playheadTime) < 0.05));
+    const targetKf = keyframeTarget(id, selectedKeyframe, autoKeyframe);
+    const hasKfAtPlayhead = hasKeyframeAt(el, playheadTime);
     const isKf = Boolean(targetKf || (autoKeyframe && (playheadTime >= 0 || hasKfAtPlayhead)));
 
     // ISI tray: always a real resize (never a scale keyframe). The tray is an
@@ -610,10 +661,11 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, registerStage 
   useEffect(() => {
     if (isPlaying || playheadTime !== 0) return;
     elements.forEach((el) => {
-      if (el.anim && el.anim.keyframes.length > 0) return;
+      // Keyframes without an entrance already start on the opening keyframe.
+      if (el.anim && el.anim.keyframes.length > 0 && getKeyframeOffset(el) === 0) return;
       const node = nodeRefs.current.get(el.id);
       if (!node) return;
-      const b = getElementBaseState(el);
+      const b = getElementBaseState(getRestingElement(el));
       node.x(b.x);
       node.y(b.y);
       node.opacity((b.opacity ?? 100) / 100);
@@ -658,8 +710,8 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, registerStage 
       const currentX = node ? node.x() : (el.x || 0);
       const currentY = node ? node.y() : (el.y || 0);
 
-      const targetKf = selectedKeyframe && selectedKeyframe.elementId === selectedId ? selectedKeyframe.keyframeId : undefined;
-      const hasKf = Boolean(el.anim?.keyframes?.some((k) => Math.abs(k.time - playheadTime) < 0.05));
+      const targetKf = keyframeTarget(selectedId, selectedKeyframe, autoKeyframe);
+      const hasKf = hasKeyframeAt(el, playheadTime);
       const isKf = Boolean(targetKf || (autoKeyframe && (playheadTime > 0.04 || hasKf)));
 
       const step = e.shiftKey ? 10 : 1;
@@ -732,21 +784,22 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, registerStage 
 
   const editingElement = editingText ? elements.find((e) => e.id === editingText.id) : null;
   const selectedElement = elements.find((el) => el.id === selectedId);
-  const activeKfTarget = selectedKeyframe && selectedKeyframe.elementId === selectedId ? selectedKeyframe.keyframeId : undefined;
-  const hasKfAtPlayhead = Boolean(selectedElement?.anim?.keyframes?.some((k) => Math.abs(k.time - playheadTime) < 0.05));
+  const activeKfTarget = keyframeTarget(selectedId, selectedKeyframe, autoKeyframe);
+  const hasKfAtPlayhead = hasKeyframeAt(selectedElement, playheadTime);
   const isEditingKeyframe = Boolean(activeKfTarget || (autoKeyframe && (playheadTime > 0.04 || hasKfAtPlayhead)));
 
   return (
     <div
       ref={canvasContainerRef}
+      data-canvas-board
       className={`relative bg-white overflow-hidden transition-shadow ${isActive ? 'shadow-xl' : 'shadow-md'
         }`}
-      style={{ width: board.width, height: board.height, border: '1px solid #000000', boxSizing: 'border-box' }}
+      style={{ width: board.width * zoom, height: board.height * zoom, border: '1px solid #000000', boxSizing: 'border-box' }}
     >
       {isActive && selectedId && isEditingKeyframe && !isPlaying && (
         <div className="absolute top-2 left-2 z-30 pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#121218]/90 text-amber-300 border border-amber-500/40 shadow-lg backdrop-blur">
           <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-          <span>{activeKfTarget ? 'Editing Keyframe' : 'Recording Keyframe'} @ {playheadTime.toFixed(2)}s</span>
+          <span>{activeKfTarget || hasKfAtPlayhead ? 'Editing Keyframe' : 'Recording Keyframe'} @ {playheadTime.toFixed(2)}s</span>
           <span className="text-gray-400 text-[10px] ml-1">(Drag / Scale to animate)</span>
         </div>
       )}
@@ -755,8 +808,10 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, registerStage 
           stageRef.current = stage;
           registerStage?.(board.id, stage ?? null);
         }}
-        width={board.width}
-        height={board.height}
+        width={board.width * zoom}
+        height={board.height * zoom}
+        scaleX={zoom}
+        scaleY={zoom}
         onMouseDown={checkDeselect}
         onTouchStart={checkDeselect}
         onMouseMove={handleStageMouseMove}
@@ -820,6 +875,16 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, registerStage 
         </Layer>
       </Stage>
 
+      <div
+        className="absolute left-0 top-0"
+        style={{
+          width: board.width,
+          height: board.height,
+          transform: `scale(${zoom})`,
+          transformOrigin: 'top left',
+          pointerEvents: 'none',
+        }}
+      >
       {elements.map((el, index) => {
         if (el.type !== 'text' || el.visible === false || !getTextAnimation(el.textAnimation)) return null;
         const { offsetX, offsetY } = getElementTransformOffset(el);
@@ -907,12 +972,16 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, registerStage 
           <ISIOverlay key={el.id} element={el} isActive={true} isAnimating={isPlaying} allElements={elements} registerBox={getIsiBoxRegistrar(el.id)} />
         ))
       )}
+      </div>
 
       {/* Inline rich-text editor overlay */}
       {editingElement && (
         <InlineTextEditor
           element={editingElement}
           canvasOffset={canvasOffset}
+          canvasWidth={board.width}
+          canvasHeight={board.height}
+          zoom={zoom}
           onCommit={(richText, text) => {
             updateElement(editingElement.id, { richText, text });
             setEditingText(null);
@@ -993,6 +1062,12 @@ export const DesignCanvas: React.FC = () => {
     clickTagTarget,
   } = useDesignStore();
 
+  const [zoom, setZoom] = useState(1);
+  const setZoomClamped = useCallback((delta: number) => {
+    setZoom((current) => Math.min(Math.max(current + delta, 0.5), 3));
+  }, []);
+  const zoomRef = useRef<HTMLDivElement>(null);
+
   // Live stage instances by artboard id G lets exports grab the focused board's stage.
   const stageRegistry = useRef<Map<string, Konva.Stage>>(new Map());
   const registerStage = useCallback((id: string, stage: Konva.Stage | null) => {
@@ -1009,7 +1084,7 @@ export const DesignCanvas: React.FC = () => {
       if (stage) {
         selectElement(null);
         setTimeout(() => {
-          const dataURL = stage.toDataURL({ pixelRatio: 2 });
+          const dataURL = exportStageAtDesignSize(stage, canvasWidth, canvasHeight, 2);
           const link = document.createElement('a');
           link.download = `banner-${canvasWidth}x${canvasHeight}.png`;
           link.href = dataURL;
@@ -1023,7 +1098,7 @@ export const DesignCanvas: React.FC = () => {
       const stage = activeArtboardId ? stageRegistry.current.get(activeArtboardId) : null;
       if (stage && e.detail?.callback) {
         try {
-          const dataURL = stage.toDataURL({ pixelRatio: 1 });
+          const dataURL = exportStageAtDesignSize(stage, canvasWidth, canvasHeight, 1);
           e.detail.callback(dataURL);
         } catch (err) {
           console.error('Failed to export thumbnail:', err);
@@ -1067,13 +1142,33 @@ export const DesignCanvas: React.FC = () => {
     return () => window.removeEventListener('export-html', handleExportHTML);
   }, [elements, canvasWidth, canvasHeight, loop, totalDuration, canvasBackground, canvasBackgroundImage, useAsClickTag, clickTagUrl, clickTagTarget]);
 
+  // Ctrl/Cmd + wheel zooms the artboard without scaling the surrounding controls.
+  useEffect(() => {
+    const container = zoomRef.current;
+    if (!container) return;
+    const handler = (e: WheelEvent) => {
+      const target = e.target;
+      if (!(target instanceof Element) || !target.closest('[data-canvas-board]')) return;
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      setZoomClamped(e.deltaY > 0 ? -0.1 : 0.1);
+    };
+    container.addEventListener('wheel', handler, { passive: false });
+    return () => container.removeEventListener('wheel', handler);
+  }, [setZoomClamped]);
+
   const segBtn = (active: boolean) =>
     `flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition ${
       active ? 'bg-red-600 text-white shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/10'
     }`;
 
   return (
-    <div className="flex-1 bg-gray-100 flex flex-col items-center justify-start overflow-auto p-4 sm:p-6 md:p-8 pt-10 sm:pt-14 md:pt-16 relative">
+    <div
+      ref={(el) => {
+        zoomRef.current = el;
+      }}
+      className="flex-1 bg-gray-100 flex flex-col items-center justify-start overflow-auto p-4 sm:p-6 md:p-8 pt-10 sm:pt-14 md:pt-16 relative"
+    >
       {/* View mode toggle */}
       <div className="absolute top-4 right-4 z-50 flex items-center gap-1 bg-[#15151c] border border-[#2a2a35] rounded-lg p-1 shadow-lg">
         <button
@@ -1114,6 +1209,7 @@ export const DesignCanvas: React.FC = () => {
               <BoardStage
                 board={ab}
                 isActive={activeArtboardId === ab.id}
+                zoom={zoom}
                 registerStage={registerStage}
               />
             </div>
@@ -1127,6 +1223,7 @@ export const DesignCanvas: React.FC = () => {
               key={activeBoard.id}
               board={activeBoard}
               isActive={true}
+              zoom={zoom}
               registerStage={registerStage}
             />
           </div>

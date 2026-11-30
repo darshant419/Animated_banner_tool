@@ -212,6 +212,62 @@ describe('designStore', () => {
             expect(state.selectedKeyframe?.keyframeId).toBe(frames[1].id);
         });
 
+        it('keeps the entrance and exit presets when recording a canvas keyframe', () => {
+            const store = useDesignStore.getState();
+            store.addElement(textEl({
+                enterAnimation: 'slideInLeft',
+                animation: 'slideInLeft',
+                animationDuration: 1,
+                exitAnimation: 'slideOutRight',
+            }));
+            store.setPlayheadTime(3);
+            store.recordCanvasKeyframe('el-1', { x: 160, y: 120, scaleX: 2, scaleY: 2 });
+
+            const el = useDesignStore.getState().elements[0];
+            expect(el.enterAnimation).toBe('slideInLeft');
+            expect(el.exitAnimation).toBe('slideOutRight');
+            // Keyframe times count from the end of the 1s entrance.
+            expect(el.anim!.keyframes.map((k) => k.time)).toEqual([0, 2]);
+            expect(el.anim!.keyframes[1]).toMatchObject({ x: 160, scaleX: 2 });
+        });
+
+        it('keeps a legacy entrance preset as the entrance once keyframes are recorded', () => {
+            const store = useDesignStore.getState();
+            store.addElement(textEl({ animation: 'slideInLeft', animationDuration: 1 }));
+            store.setPlayheadTime(3);
+            store.recordCanvasKeyframe('el-1', { x: 160 });
+
+            const el = useDesignStore.getState().elements[0];
+            expect(el.enterAnimation).toBe('slideInLeft');
+            expect(el.anim!.keyframes.map((k) => k.time)).toEqual([0, 2]);
+        });
+
+        it('carries earlier keyframe values into a later keyframe that only moves the element', () => {
+            const store = useDesignStore.getState();
+            store.addElement(textEl());
+            store.setPlayheadTime(1);
+            store.recordCanvasKeyframe('el-1', { scaleX: 2, scaleY: 2 });
+            store.setPlayheadTime(2);
+            store.recordCanvasKeyframe('el-1', { x: 300 });
+
+            const frames = useDesignStore.getState().elements[0].anim!.keyframes;
+            expect(frames[2]).toMatchObject({ time: 2, x: 300, scaleX: 2, scaleY: 2 });
+        });
+
+        it('keeps keyframes when an entrance or exit is picked, and drops them for a loop preset', () => {
+            const store = useDesignStore.getState();
+            store.addElement(textEl());
+            store.addKeyframe('el-1', { id: 'kf-1', time: 1, easing: 'power1.inOut', x: 50 });
+
+            store.updateElement('el-1', { enterAnimation: 'slideInLeft' });
+            store.updateElement('el-1', { animation: 'slideInLeft' });
+            store.updateElement('el-1', { exitAnimation: 'slideOutRight' });
+            expect(useDesignStore.getState().elements[0].anim!.keyframes).toHaveLength(1);
+
+            store.updateElement('el-1', { animation: 'pulse', animationLoop: true });
+            expect(useDesignStore.getState().elements[0].anim).toBeUndefined();
+        });
+
         it('updates an existing keyframe when recording canvas updates near its time', () => {
             const store = useDesignStore.getState();
             store.addElement(textEl());

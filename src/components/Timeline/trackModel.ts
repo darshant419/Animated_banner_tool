@@ -1,6 +1,7 @@
 import type { DesignElement } from '../../store/designStore';
 import {
     getElementAnimationSegments,
+    getKeyframeOffset,
     getLoopPlays,
     type ElementAnimationSegment,
 } from '../../utils/keyframes';
@@ -107,6 +108,6 @@ export const buildTrackModel = (el: DesignElement, totalDuration: number): Track
         exit,
         middles,
         text,
-        keyframeOffset: el.enterAnimation && el.anim?.keyframes?.length ? enter?.end ?? 0 : 0,
+        keyframeOffset: getKeyframeOffset(el),
     };
 };

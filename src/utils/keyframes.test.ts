@@ -165,6 +165,47 @@ describe('animation segments', () => {
     });
 });
 
+describe('keyframes between an entrance and an exit preset', () => {
+    const el = makeElement({
+        enterAnimation: 'slideInLeft',
+        animationDuration: 1,
+        exitAnimation: 'slideOutRight',
+        anim: {
+            keyframes: [
+                { id: 'k1', time: 0, easing: 'power1.inOut', x: 100, y: 80, scaleX: 1, scaleY: 1 },
+                { id: 'k2', time: 2, easing: 'power1.inOut', x: 160, y: 120, scaleX: 2, scaleY: 2 },
+            ],
+        },
+    });
+
+    it('plays the entrance, then the keyframes, then the exit', () => {
+        const frames = getElementKeyframes(el);
+        expect(frames.map((f) => f.time)).toEqual([0, 1, 1, 3, 3, 4]);
+        expect(frames[0]).toMatchObject({ x: -50, opacity: 0 });
+    });
+
+    it('starts the exit where the last keyframe left the element, not at its resting state', () => {
+        const frames = getElementKeyframes(el);
+        expect(frames[4]).toMatchObject({ time: 3, x: 160, y: 120, scaleX: 2, scaleY: 2, opacity: 100 });
+        expect(frames[5]).toMatchObject({ time: 4, x: 310, y: 120, scaleX: 2, scaleY: 2, opacity: 0 });
+    });
+
+    it('lands the entrance on the opening keyframe', () => {
+        const scaledStart = makeElement({
+            enterAnimation: 'slideInLeft',
+            animationDuration: 1,
+            anim: { keyframes: [{ id: 'k1', time: 0, easing: 'power1.inOut', scaleX: 1.5, scaleY: 1.5 }] },
+        });
+        const frames = getElementKeyframes(scaledStart);
+        expect(frames[1]).toMatchObject({ time: 1, x: 100, scaleX: 1.5, scaleY: 1.5 });
+    });
+
+    it('draws the exit segment after the last keyframe', () => {
+        const exit = getElementAnimationSegments(el).find((s) => s.id === 'exit');
+        expect(exit).toMatchObject({ start: 3, end: 4 });
+    });
+});
+
 describe('elementEndTime', () => {
     it('returns 0 for unanimated elements', () => {
         expect(elementEndTime(makeElement({ animation: 'none' }))).toBe(0);

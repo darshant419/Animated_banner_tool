@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getElementBaseState } from '../utils/keyframes';
+import { getElementBaseState, getEntrancePreset, getKeyframeOffset } from '../utils/keyframes';
 import { getLivePlayhead } from '../utils/livePlayhead';
 
 export type ElementType = 'text' | 'rect' | 'circle' | 'image' | 'video' | 'isiScroll' | 'shape' | 'html' | 'piStrip';
@@ -561,6 +561,39 @@ export const reflowElements = (
 const extendForNewKeyframe = (totalDuration: number, time: number) =>
     Math.max(totalDuration, Math.ceil(time * 2) / 2);
 
+/**
+ * A loop / main preset or timed blocks drive the element's whole motion, so
+ * they replace hand-set keyframes. Entrance and exit presets do not: the
+ * keyframed motion plays between them.
+ */
+const presetReplacesKeyframes = (updates: Partial<DesignElement>, next: DesignElement): boolean => {
+    if (updates.animationLoop === true) return true;
+    if (updates.animations && updates.animations.length > 0) return true;
+    const main = updates.animation;
+    if (!main || main === 'none') return false;
+    // The entrance pickers mirror the entrance onto `animation`.
+    return main !== next.enterAnimation;
+};
+
+/** The reverse: hand-set keyframes drop the loop / main preset and timed blocks, keeping entrance and exit. */
+const withKeyframes = (el: DesignElement, keyframes: AnimationKeyframe[]): DesignElement => {
+    const entrance = getEntrancePreset(el);
+    const hasExit = !!el.exitAnimation && el.exitAnimation !== 'none';
+    return {
+        ...el,
+        enterAnimation: entrance,
+        animation: entrance,
+        animations: undefined,
+        animationLoop: undefined,
+        animationLoopCount: undefined,
+        enterDelay: entrance ? el.enterDelay : undefined,
+        animationDelay: entrance ? el.animationDelay : undefined,
+        animationDuration: entrance || hasExit ? el.animationDuration : undefined,
+        exitDelay: hasExit ? el.exitDelay : undefined,
+        anim: { ...(el.anim || { keyframes: [] }), keyframes },
+    };
+};
+
 export const useDesignStore = create<DesignState>((set) => ({
     elements: [],
     selectedId: null,
@@ -638,22 +671,12 @@ export const useDesignStore = create<DesignState>((set) => ({
                 state,
                 state.elements.map((el) => {
                     if (el.id !== id) return el;
-                    const isPresetUpdate =
-                        updates.enterAnimation !== undefined ||
-                        updates.exitAnimation !== undefined ||
-                        updates.animations !== undefined ||
-                        updates.animation !== undefined ||
-                        updates.animationDuration !== undefined ||
-                        updates.animationDelay !== undefined ||
-                        updates.animationLoop !== undefined ||
-                        updates.enterDelay !== undefined ||
-                        updates.exitDelay !== undefined;
+                    const next = { ...el, ...updates };
                     return {
-                        ...el,
-                        ...updates,
-                        // If user sets any preset animation field, clear manual keyframes
-                        // to prevent conflicting/duplicate animations.
-                        anim: isPresetUpdate ? undefined : (updates.anim !== undefined ? updates.anim : el.anim),
+                        ...next,
+                        anim: presetReplacesKeyframes(updates, next)
+                            ? undefined
+                            : (updates.anim !== undefined ? updates.anim : el.anim),
                     };
                 })
             ),
@@ -766,58 +789,26 @@ export const useDesignStore = create<DesignState>((set) => ({
         })),
 
     addKeyframe: (elementId, keyframe) =>
-        set((state) => ({
-                        ...saveHistory(state),
-            elements: state.elements.map((el) => {
-                if (el.id !== elementId) return el;
-                const anim = el.anim || { keyframes: [] };
-                const keyframes = [...anim.keyframes.filter((k) => k.id !== keyframe.id), keyframe].sort(
-                    (a, b) => a.time - b.time,
-                );
-                return {
-                    ...el,
-                    // When user manually adds keyframes, clear preset animation fields
-                    // to avoid conflicting/duplicate animations.
-                    enterAnimation: undefined,
-                    enterDelay: undefined,
-                    exitAnimation: undefined,
-                    exitDelay: undefined,
-                    animations: undefined,
-                    animation: undefined,
-                    animationDuration: undefined,
-                    animationDelay: undefined,
-                    animationLoop: undefined,
-                    animationLoopCount: undefined,
-                    anim: { ...anim, keyframes },
-                };
-            }),
-            selectedKeyframe: { elementId, keyframeId: keyframe.id },
-            totalDuration: extendForNewKeyframe(state.totalDuration, keyframe.time),
-            ...withActiveElements(
-                state,
-                state.elements.map((el) => {
-                    if (el.id !== elementId) return el;
-                    const anim = el.anim || { keyframes: [] };
-                    const keyframes = [...anim.keyframes.filter((k) => k.id !== keyframe.id), keyframe].sort(
-                        (a, b) => a.time - b.time,
-                    );
-                    return {
-                        ...el,
-                        enterAnimation: undefined,
-                        enterDelay: undefined,
-                        exitAnimation: undefined,
-                        exitDelay: undefined,
-                        animations: undefined,
-                        animation: undefined,
-                        animationDuration: undefined,
-                        animationDelay: undefined,
-                        animationLoop: undefined,
-                        animationLoopCount: undefined,
-                        anim: { ...anim, keyframes },
-                    };
-                })
-            ),
-        })),
+        set((state) => {
+            const target = state.elements.find((el) => el.id === elementId);
+            const offset = target ? getKeyframeOffset(target) : 0;
+            return {
+                ...saveHistory(state),
+                selectedKeyframe: { elementId, keyframeId: keyframe.id },
+                totalDuration: extendForNewKeyframe(state.totalDuration, keyframe.time + offset),
+                ...withActiveElements(
+                    state,
+                    state.elements.map((el) => {
+                        if (el.id !== elementId) return el;
+                        const existing = el.anim?.keyframes || [];
+                        const keyframes = [...existing.filter((k) => k.id !== keyframe.id), keyframe].sort(
+                            (a, b) => a.time - b.time,
+                        );
+                        return withKeyframes(el, keyframes);
+                    })
+                ),
+            };
+        }),
 
     updateKeyframe: (elementId, keyframeId, updates) =>
         set((state) => ({
@@ -873,7 +864,10 @@ export const useDesignStore = create<DesignState>((set) => ({
             if (!el) return state;
 
             const base = getElementBaseState(el);
-            const playheadTime = Math.round(state.playheadTime * 100) / 100;
+            // Keyframe times count from the end of the entrance preset, so the
+            // keyframe lands exactly where the playhead is on the timeline.
+            const offset = getKeyframeOffset(el);
+            const playheadTime = Math.max(0, Math.round((state.playheadTime - offset) * 100) / 100);
             const anim = el.anim || { keyframes: [] };
             let keyframes = [...anim.keyframes];
 
@@ -944,9 +938,11 @@ export const useDesignStore = create<DesignState>((set) => ({
             // 3. No existing keyframe at playheadTime:
             // If the element has no keyframe at/near t=0, create an initial baseline keyframe at t=0
             const hasStartFrame = keyframes.some((k) => k.time <= 0.04);
+            const atStart = playheadTime <= 0.04;
             const newFrames: AnimationKeyframe[] = [];
 
-            if (!hasStartFrame && playheadTime >= 0) {
+            // Recording at the start IS the opening keyframe: no separate baseline.
+            if (!hasStartFrame && !atStart) {
                 newFrames.push({
                     id: `kf-base-${Date.now()}`,
                     time: 0,
@@ -961,17 +957,30 @@ export const useDesignStore = create<DesignState>((set) => ({
                 });
             }
 
+            // Channels this gesture did not touch carry on from the preceding
+            // keyframes, so e.g. nudging the position keeps an earlier scale.
+            const carried = { ...base };
+            keyframes.filter((k) => k.time < playheadTime).forEach((k) => {
+                carried.x = k.x ?? carried.x;
+                carried.y = k.y ?? carried.y;
+                carried.scaleX = k.scaleX ?? carried.scaleX;
+                carried.scaleY = k.scaleY ?? carried.scaleY;
+                carried.rotation = k.rotation ?? carried.rotation;
+                carried.opacity = k.opacity ?? carried.opacity;
+                carried.blur = k.blur ?? carried.blur;
+            });
+
             const newKfId = `kf-${Date.now()}`;
             newFrames.push({
                 id: newKfId,
                 time: playheadTime,
-                x: updates.x !== undefined ? updates.x : base.x,
-                y: updates.y !== undefined ? updates.y : base.y,
-                scaleX: updates.scaleX !== undefined ? updates.scaleX : base.scaleX,
-                scaleY: updates.scaleY !== undefined ? updates.scaleY : base.scaleY,
-                rotation: updates.rotation !== undefined ? updates.rotation : base.rotation,
-                opacity: base.opacity,
-                blur: base.blur,
+                x: updates.x !== undefined ? updates.x : carried.x,
+                y: updates.y !== undefined ? updates.y : carried.y,
+                scaleX: updates.scaleX !== undefined ? updates.scaleX : carried.scaleX,
+                scaleY: updates.scaleY !== undefined ? updates.scaleY : carried.scaleY,
+                rotation: updates.rotation !== undefined ? updates.rotation : carried.rotation,
+                opacity: carried.opacity,
+                blur: carried.blur,
                 easing: 'power1.inOut',
             });
 
@@ -979,26 +988,17 @@ export const useDesignStore = create<DesignState>((set) => ({
 
             const updatedElements = state.elements.map((item) => {
                 if (item.id !== elementId) return item;
-                return {
-                    ...item,
-                    enterAnimation: undefined,
-                    enterDelay: undefined,
-                    exitAnimation: undefined,
-                    exitDelay: undefined,
-                    animations: undefined,
-                    animation: undefined,
-                    animationDuration: undefined,
-                    animationDelay: undefined,
-                    animationLoop: undefined,
-                    animationLoopCount: undefined,
-                    anim: { ...anim, keyframes: updatedKeyframes },
-                };
+                const next = withKeyframes(item, updatedKeyframes);
+                // The opening keyframe is the element's resting position.
+                return atStart
+                    ? { ...next, x: updates.x !== undefined ? updates.x : item.x, y: updates.y !== undefined ? updates.y : item.y }
+                    : next;
             });
 
             return {
                 ...saveHistory(state),
                 selectedKeyframe: { elementId, keyframeId: newKfId },
-                totalDuration: extendForNewKeyframe(state.totalDuration, playheadTime),
+                totalDuration: extendForNewKeyframe(state.totalDuration, playheadTime + offset),
                 ...withActiveElements(state, updatedElements),
             };
         }),

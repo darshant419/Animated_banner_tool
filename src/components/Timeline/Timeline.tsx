@@ -364,6 +364,7 @@ export const Timeline: React.FC = () => {
     if (segment.id === 'enter' || segment.id === 'main') initialValue = el.enterDelay ?? el.animationDelay ?? 0;
     else if (segment.id === 'exit') initialValue = el.exitDelay || 0;
     else if (segment.id === 'text') initialValue = el.textAnimationDelay || 0;
+else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
     else {
       const block = el.animations?.find((b) => b.id === segment.id);
       initialValue = block ? block.start : 0;
@@ -398,6 +399,7 @@ export const Timeline: React.FC = () => {
       else if (segmentId === 'main') {
         // A distinct main animation chains after the entrance: not movable.
         if (!el.enterAnimation) updateElement(elementId, { enterDelay: next, animationDelay: next });
+else if (segmentId === 'loop-main') updateElement(elementId, { animationDelay: next });
       } else if (segmentId === 'exit') updateElement(elementId, { exitDelay: next });
       else if (segmentId === 'text') updateElement(elementId, { textAnimationDelay: next });
       else if (el.animations?.some((b) => b.id === segmentId)) {

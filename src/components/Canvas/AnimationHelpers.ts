@@ -201,7 +201,11 @@ export const buildMasterTimeline = (
         const node = nodes.get(el.id);
         if (!node) return;
         const built = buildElementTimeline(node, el, totalDuration);
-        if (built.loop && built.endTime > 0) {
+        // When animationLoop is enabled via the Animation Studio, the keyframes in
+        // getElementKeyframes are already unrolled across totalDuration (see buildLoopMainKeyframes).
+        // Applying repeat(-1) here would double-loop the animation, so we skip it in that case.
+        const isLoopViaAnimationFlag = el.animationLoop === true && !(el.anim && el.anim.keyframes.length > 0);
+        if (built.loop && built.endTime > 0 && !isLoopViaAnimationFlag) {
             // N plays = the first run + (N - 1) repeats; unset / 0 = forever.
             const plays = getLoopPlays(el.animationLoopCount);
             built.timeline.repeat(plays > 0 ? plays - 1 : -1);

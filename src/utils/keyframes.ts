@@ -1,5 +1,5 @@
 import type { AnimationKeyframe, DesignElement } from '../store/designStore';
-import { ANIMISTA_ANIMATIONS, animationLabel } from './animations';
+import { ANIMISTA_ANIMATIONS, animationLabel, isAnimistaLoop } from './animations';
 
 /**
  * Parses a CSS transform-origin string (e.g. "50% 50%", "center", "top left",
@@ -304,6 +304,111 @@ const buildTimedBlocks = (el: DesignElement, totalDuration?: number): AnimationK
         })
         .flat();
 
+/** Unrolls a loop main animation (from `animation` + `animationLoop`) across totalDuration.
+  *  The first cycle starts after the entrance animation ends (or at 0 if no entrance).
+  *  Delay is applied once at the start, then cycles repeat.
+  */
+const buildLoopMainKeyframes = (el: DesignElement, totalDuration?: number): AnimationKeyframe[] => {
+    if (!el.animationLoop) return [];
+    if (el.anim && el.anim.keyframes.length > 0) return [];
+    const animation = el.animation || 'none';
+    if (animation === 'none') return [];
+    const delay = el.animationDelay ?? 0;
+    const duration = el.animationDuration ?? 1;
+    const pattern = presetToKeyframes(el, animation, delay, duration, el.enterEasing || 'power1.inOut');
+    if (pattern.length === 0) return [];
+    let loopStart = 0;
+    if (el.enterAnimation && el.enterAnimation !== 'none') {
+        const enter = presetToKeyframes(el, el.enterAnimation, el.enterDelay ?? el.animationDelay ?? 0, undefined, el.enterEasing);
+        if (enter.length > 0) {
+            loopStart = Math.max(...enter.map((f) => f.time));
+        }
+    }
+    const frames: AnimationKeyframe[] = [];
+    let offset = 0;
+    const plays = getLoopPlays(el.animationLoopCount);
+    const bound = totalDuration && totalDuration > loopStart ? totalDuration : loopStart + duration * 20;
+    let played = 0;
+    while (loopStart + offset < bound && (plays === 0 || played++ < plays)) {
+        pattern.forEach((f) => {
+            frames.push({ ...f, id: uid(), time: loopStart + f.time + offset });
+        });
+        offset += duration;
+    }
+    const easeOverride = el.enterEasing;
+    if (easeOverride) {
+        frames.forEach((f) => {
+            f.easing = easeOverride;
+        });
+    }
+    return frames;
+};
+
+/**
+ * The entrance preset of an element, read the way the Properties panel shows
+ * it: an explicit `enterAnimation`, or a lone non-loop preset on the legacy
+ * `animation` field.
+ */
+export const getEntrancePreset = (el: DesignElement): string | undefined => {
+    if (el.enterAnimation && el.enterAnimation !== 'none') return el.enterAnimation;
+    const main = el.animation;
+    if (!main || main === 'none' || el.animationLoop === true || isAnimistaLoop(main)) return undefined;
+    return main;
+};
+
+/**
+ * The entrance that plays ahead of hand-set keyframes: only an explicit
+ * `enterAnimation`, since keyframes override a preset on the legacy field.
+ */
+const keyframeEntrance = (el: DesignElement): string | undefined =>
+    el.enterAnimation && el.enterAnimation !== 'none' ? el.enterAnimation : undefined;
+
+const entranceFrames = (el: DesignElement, preset: string): AnimationKeyframe[] =>
+    presetToKeyframes(el, preset, el.enterDelay ?? el.animationDelay ?? 0, undefined, el.enterEasing);
+
+/**
+ * Seconds added to hand-set keyframe times when they play: keyframes chain
+ * after the entrance preset, so their own times start where the entrance ends.
+ * For an element without keyframes yet this is where its first one will land
+ * (adding it turns a legacy entrance preset into an explicit `enterAnimation`).
+ */
+export const getKeyframeOffset = (el: DesignElement): number => {
+    const hasKeyframes = !!el.anim && el.anim.keyframes.length > 0;
+    const preset = hasKeyframes ? keyframeEntrance(el) : getEntrancePreset(el);
+    if (!preset) return 0;
+    const enter = entranceFrames(el, preset);
+    return enter.length > 0 ? Math.max(...enter.map((f) => f.time)) : 0;
+};
+
+/** The element as it stands once `frames` have played (unset channels keep their previous value). */
+const elementAfterFrames = (el: DesignElement, frames: AnimationKeyframe[]): DesignElement => {
+    const state = [...frames]
+        .sort((a, b) => a.time - b.time)
+        .reduce<ElementBaseState>((s, f) => ({ ...s, ...lastDefined(f, s) }) as ElementBaseState, getElementBaseState(el));
+    return {
+        ...el,
+        x: state.x,
+        y: state.y,
+        opacity: state.opacity,
+        rotation: state.rotation,
+        scaleX: state.scaleX,
+        scaleY: state.scaleY,
+        shadowBlur: state.blur,
+    };
+};
+
+/**
+ * The element at rest, i.e. where its entrance lands. With hand-set keyframes
+ * that is the opening keyframe, so the entrance hands over without a jump.
+ */
+export const getRestingElement = (el: DesignElement): DesignElement => {
+    const first = el.anim?.keyframes.reduce<AnimationKeyframe | undefined>(
+        (earliest, f) => (!earliest || f.time < earliest.time ? f : earliest),
+        undefined,
+    );
+    return first && first.time <= 0.04 ? elementAfterFrames(el, [first]) : el;
+};
+
 /**
  * Returns the effective keyframes for an element:
  * entrance animation (optional) + explicit/preset main animation +
@@ -315,22 +420,28 @@ const buildTimedBlocks = (el: DesignElement, totalDuration?: number): AnimationK
  */
 export const getElementKeyframes = (el: DesignElement, totalDuration?: number): AnimationKeyframe[] => {
     const blocks = buildTimedBlocks(el, totalDuration);
+    const loopMain = buildLoopMainKeyframes(el, totalDuration);
     let frames: AnimationKeyframe[];
     let mainEnd: number;
+    // The exit preset departs from wherever the element's own animation left it.
+    let exitFrom = el;
 
-    // Manual keyframes: still subject to the exit preset and `endBehavior`,
-    // otherwise choosing "Disappear" (or an exit animation) would do nothing
-    // for any layer that was keyframed directly on the timeline.
+    // Manual keyframes play between the entrance and the exit preset: the
+    // entrance lands on the opening keyframe and the exit departs from the
+    // closing one, so a layer can enter, be moved / scaled by hand and leave.
+    // They are also still subject to `endBehavior`.
     if (el.anim && el.anim.keyframes.length > 0) {
-        if (el.enterAnimation && el.enterAnimation !== 'none') {
-            const enter = presetToKeyframes(el, el.enterAnimation, el.enterDelay || 0, undefined, el.enterEasing);
-            const enterEnd = enter.length > 0 ? Math.max(...enter.map((f) => f.time)) : 0;
+        const preset = keyframeEntrance(el);
+        const enter = preset ? entranceFrames(getRestingElement(el), preset) : [];
+        if (enter.length > 0) {
+            const enterEnd = Math.max(...enter.map((f) => f.time));
             const shifted = el.anim.keyframes.map((f) => ({ ...f, id: uid(), time: f.time + enterEnd }));
             frames = [...enter, ...shifted];
         } else {
             frames = [...el.anim.keyframes];
         }
         mainEnd = frames.length > 0 ? Math.max(...frames.map((f) => f.time)) : 0;
+        exitFrom = elementAfterFrames(el, el.anim.keyframes);
     } else {
         const enterPreset = el.enterAnimation || el.animation || 'none';
         const enter = enterPreset !== 'none'
@@ -346,13 +457,18 @@ export const getElementKeyframes = (el: DesignElement, totalDuration?: number): 
             : main;
         mainEnd = mainFrames.length > 0 ? Math.max(...mainFrames.map((f) => f.time)) : enterEnd;
 
-        frames = [...enter, ...mainFrames, ...blocks];
+        // Add loop main keyframes after the main animation (if loop is enabled)
+        const loopMainFrames = loopMain.length > 0
+            ? loopMain.map((f) => ({ ...f, id: uid(), time: f.time + mainEnd }))
+            : [];
+
+        frames = [...enter, ...mainFrames, ...loopMainFrames, ...blocks];
     }
 
     // Exit preset — scheduled after the element's own animation, however it was
     // authored (preset or manual keyframes on the timeline).
     const exit = el.exitAnimation && el.exitAnimation !== 'none'
-        ? presetToKeyframes(el, el.exitAnimation, 0, undefined, el.exitEasing).map((f) => ({
+        ? presetToKeyframes(exitFrom, el.exitAnimation, 0, undefined, el.exitEasing).map((f) => ({
             ...f,
             id: uid(),
             time: f.time + mainEnd + (el.exitDelay || 0),
@@ -449,17 +565,20 @@ export interface ElementAnimationSegment {
 export const getElementAnimationSegments = (el: DesignElement, totalDuration?: number): ElementAnimationSegment[] => {
     const segments: ElementAnimationSegment[] = [];
 
+    // Hand-set keyframes are drawn as diamonds, not as a block; they only
+    // push the exit (and the automatic end-fade) past their last keyframe.
+    const manual = el.anim && el.anim.keyframes.length > 0 ? el.anim.keyframes : undefined;
+    const manualEnd = manual ? Math.max(...manual.map((f) => f.time)) : 0;
+
     const hasExplicitEnter = !!el.enterAnimation && el.enterAnimation !== 'none';
-    const enterPreset = el.enterAnimation || el.animation || 'none';
+    const enterPreset = manual ? keyframeEntrance(el) || 'none' : el.enterAnimation || el.animation || 'none';
     const enter = enterPreset !== 'none'
         ? presetToKeyframes(el, enterPreset, el.enterDelay ?? el.animationDelay ?? 0)
         : [];
     const enterEnd = enter.length > 0 ? Math.max(...enter.map((f) => f.time)) : 0;
 
-    const hasDistinctMain = el.enterAnimation && el.animation && el.animation !== 'none' && el.animation !== el.enterAnimation;
-    const main = hasDistinctMain
-        ? (el.anim && el.anim.keyframes.length > 0 ? el.anim.keyframes : presetToKeyframes(el, el.animation))
-        : [];
+    const hasDistinctMain = !manual && el.enterAnimation && el.animation && el.animation !== 'none' && el.animation !== el.enterAnimation;
+    const main = hasDistinctMain ? presetToKeyframes(el, el.animation) : [];
     const mainEnd = main.length > 0 ? Math.max(...main.map((f) => f.time)) : 0;
 
     if (enter.length > 0) {
@@ -479,6 +598,29 @@ export const getElementAnimationSegments = (el: DesignElement, totalDuration?: n
         // TheBrief palette: blue for main animation track
         segments.push({ id: hasExplicitEnter ? 'main' : 'loop', start: enterEnd, end: enterEnd + mainEnd, label: 'Main', color: '#4d9de0' });
     }
+
+    // Add loop main segment if animationLoop is enabled
+    if (el.animationLoop && el.animation && el.animation !== 'none') {
+        const loopStart = enterEnd + mainEnd;
+        // For infinite loop, stretch to totalDuration; for finite, calculate based on loopCount
+        const loopDuration = el.animationDuration ?? 1;
+        const plays = getLoopPlays(el.animationLoopCount);
+        let loopEnd: number;
+        if (plays === 0) {
+            // Infinite: stretch to totalDuration or a generous default
+            loopEnd = totalDuration && totalDuration > loopStart ? totalDuration : loopStart + loopDuration * 20;
+        } else {
+            // Finite: plays * loopDuration after the main end
+            loopEnd = loopStart + loopDuration * plays;
+        }
+        segments.push({
+            id: 'loop-main',
+            start: loopStart,
+            end: loopEnd,
+            label: 'Loop',
+            color: '#9b7df8',
+        });
+    }
     (el.animations || [])
         .filter((b) => b.preset && b.preset !== 'none')
         .forEach((b) => {
@@ -494,7 +636,7 @@ export const getElementAnimationSegments = (el: DesignElement, totalDuration?: n
     if (el.exitAnimation && el.exitAnimation !== 'none') {
         const exit = presetToKeyframes(el, el.exitAnimation, 0);
         const exitDur = exit.length > 0 ? Math.max(...exit.map((f) => f.time)) : 1;
-        const s = (main.length > 0 ? enterEnd + mainEnd : enterEnd) + (el.exitDelay || 0);
+        const s = (main.length > 0 ? enterEnd + mainEnd : enterEnd + manualEnd) + (el.exitDelay || 0);
         // TheBrief palette: pink/rose for exit segments
         segments.push({ id: 'exit', start: s, end: s + exitDur, label: animationLabel(el.exitAnimation), color: '#e4567d' });
     }
@@ -509,7 +651,7 @@ export const getElementAnimationSegments = (el: DesignElement, totalDuration?: n
         totalDuration > mainEnd &&
         !segments.some((s) => s.id === 'exit')
     ) {
-        const lastEnd = segments.length > 0 ? Math.max(...segments.map((s) => s.end)) : 0;
+        const lastEnd = Math.max(enterEnd + manualEnd, ...segments.map((s) => s.end));
         const start = Math.max(lastEnd, totalDuration - endHideFadeDuration(el));
         if (start < totalDuration) {
             segments.push({ id: 'hide', start, end: totalDuration, label: 'Disappear', color: '#e4567d' });

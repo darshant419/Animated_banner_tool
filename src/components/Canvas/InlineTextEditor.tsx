@@ -10,6 +10,9 @@ interface InlineTextEditorProps {
   element: DesignElement;
   canvasBackground: string;
   canvasOffset: { left: number; top: number };
+  canvasWidth: number;
+  canvasHeight: number;
+  zoom: number;
   onCommit: (richText: string, text: string) => void;
   onCancel: () => void;
 }
@@ -75,7 +78,16 @@ const unwrapTags = (root: Node, tagNames: string[]) => {
   });
 };
 
-export function InlineTextEditor({ element, canvasBackground, canvasOffset, onCommit, onCancel }: InlineTextEditorProps) {
+export function InlineTextEditor({
+  element,
+  canvasBackground,
+  canvasOffset,
+  canvasWidth,
+  canvasHeight,
+  zoom,
+  onCommit,
+  onCancel,
+}: InlineTextEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const selectionRef = useRef<Range | null>(null);
@@ -194,7 +206,8 @@ export function InlineTextEditor({ element, canvasBackground, canvasOffset, onCo
       window.removeEventListener('scroll', updateToolbarPosition, true);
       observer?.disconnect();
     };
-  }, []);
+    // Re-anchor the toolbar whenever the canvas moves (scroll) or is zoomed.
+  }, [canvasOffset.left, canvasOffset.top, zoom]);
 
   const toggleInlineTag = (
     tagName: string,
@@ -399,17 +412,20 @@ export function InlineTextEditor({ element, canvasBackground, canvasOffset, onCo
   const safeInitialHtml = useMemo(() => ({ __html: sanitizeRichText(initialHtml) }), [initialHtml]);
   const { offsetX, offsetY } = getElementTransformOffset(element);
 
-  // Compute screen position: canvas coords + canvas container offset.
-  // Clamp so the editor never goes outside the canvas boundaries.
+  // Keep the editor in banner coordinates; its fixed host applies canvas zoom.
+  // Clamp against the canvas bounds (not the element size) so the editor stays
+  // aligned with the element it is editing instead of snapping near the origin.
   const editorScreenLeft = useMemo(() => {
-    const raw = canvasOffset.left + element.x - offsetX;
-    return Math.max(canvasOffset.left, Math.min(raw, canvasOffset.left + Math.max(0, (element.width || 300) - 30)));
-  }, [canvasOffset.left, element.x, offsetX, element.width]);
+    const width = element.width || 300;
+    const raw = element.x - offsetX;
+    return Math.max(0, Math.min(raw, Math.max(0, canvasWidth - width)));
+  }, [canvasWidth, element.width, element.x, offsetX]);
 
   const editorScreenTop = useMemo(() => {
-    const raw = canvasOffset.top + element.y - offsetY;
-    return Math.max(canvasOffset.top, Math.min(raw, canvasOffset.top + Math.max(0, (element.height || 60) - 30)));
-  }, [canvasOffset.top, element.y, offsetY, element.height]);
+    const height = element.height || 60;
+    const raw = element.y - offsetY;
+    return Math.max(0, Math.min(raw, Math.max(0, canvasHeight - height)));
+  }, [canvasHeight, element.height, element.y, offsetY]);
 
   return createPortal(
     <>
@@ -501,50 +517,66 @@ export function InlineTextEditor({ element, canvasBackground, canvasOffset, onCo
         <button type="button" style={{ ...buttonStyle(), background: '#111827', color: '#ffffff' }} onClick={commit}>Done</button>
         </div>
       <div
-        ref={editorRef}
-        contentEditable
-        suppressContentEditableWarning
-        role="textbox"
-        aria-label="Edit rich text"
-        aria-multiline="true"
-        onInput={saveSelection}
-        onMouseUp={() => { saveSelection(); refreshFormats(); }}
-        onKeyUp={() => { saveSelection(); refreshFormats(); }}
-        onKeyDown={handleKeyDown}
-        onPaste={(event) => {
-          event.preventDefault();
-          const text = event.clipboardData.getData('text/plain');
-          document.execCommand('insertText', false, text);
-        }}
-        dangerouslySetInnerHTML={safeInitialHtml}
         style={{
           position: 'fixed',
-          left: editorScreenLeft,
-          top: editorScreenTop,
-          width: element.width || 300,
-          height: element.height || 60,
-          transform: `rotate(${element.rotation || 0}deg) scale(${element.scaleX || 1}, ${element.scaleY || 1})`,
-          transformOrigin: element.transformOrigin || '50% 50%',
-          boxSizing: 'border-box',
-          overflow: 'auto',
-          padding: 2,
-          border: '2px solid #3b82f6',
-          borderRadius: 8,
-          outline: 'none',
-          background: canvasBackground || '#ffffff',
-          color: element.fill || '#000000',
-          fontSize: element.fontSize || 14,
-          fontFamily: element.fontFamily || 'Arial, sans-serif',
-          fontWeight: element.fontWeight || 'normal',
-          fontStyle: element.fontStyle || 'normal',
-          lineHeight: element.lineHeight || 1.2,
-          textAlign: element.textAlign || 'left',
-          whiteSpace: 'pre-wrap',
-          overflowWrap: 'break-word',
+          left: canvasOffset.left,
+          top: canvasOffset.top,
+          width: canvasWidth,
+          height: canvasHeight,
+          transform: `scale(${zoom})`,
+          transformOrigin: 'top left',
           zIndex: 10001,
-          cursor: 'text',
+          // The host only scales the editor into canvas coordinates. It must not
+          // swallow clicks meant for the formatting toolbar or the backdrop.
+          pointerEvents: 'none',
         }}
-      />
+      >
+        <div
+          ref={editorRef}
+          contentEditable
+          suppressContentEditableWarning
+          role="textbox"
+          aria-label="Edit rich text"
+          aria-multiline="true"
+          onInput={saveSelection}
+          onMouseUp={() => { saveSelection(); refreshFormats(); }}
+          onKeyUp={() => { saveSelection(); refreshFormats(); }}
+          onKeyDown={handleKeyDown}
+          onPaste={(event) => {
+            event.preventDefault();
+            const text = event.clipboardData.getData('text/plain');
+            document.execCommand('insertText', false, text);
+          }}
+          dangerouslySetInnerHTML={safeInitialHtml}
+          style={{
+            position: 'absolute',
+            left: editorScreenLeft,
+            top: editorScreenTop,
+            width: element.width || 300,
+            height: element.height || 60,
+            transform: `rotate(${element.rotation || 0}deg) scale(${element.scaleX || 1}, ${element.scaleY || 1})`,
+            transformOrigin: element.transformOrigin || '50% 50%',
+            boxSizing: 'border-box',
+            overflow: 'auto',
+            padding: 2,
+            border: '2px solid #3b82f6',
+            borderRadius: 8,
+            outline: 'none',
+            background: canvasBackground || '#ffffff',
+            color: element.fill || '#000000',
+            fontSize: element.fontSize || 14,
+            fontFamily: element.fontFamily || 'Arial, sans-serif',
+            fontWeight: element.fontWeight || 'normal',
+            fontStyle: element.fontStyle || 'normal',
+            lineHeight: element.lineHeight || 1.2,
+            textAlign: element.textAlign || 'left',
+            whiteSpace: 'pre-wrap',
+            overflowWrap: 'break-word',
+            cursor: 'text',
+            pointerEvents: 'auto',
+          }}
+        />
+      </div>
     </>,
     document.body,
   );
