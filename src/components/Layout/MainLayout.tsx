@@ -262,7 +262,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [undo, redo, removeElement, selectedId, projectId, projectName, canvasWidth, canvasHeight, elements, artboards]);
+    }, [handleSaveProject, undo, redo, removeElement, selectedId, projectId, projectName, canvasWidth, canvasHeight, elements, artboards]);
 
     useEffect(() => {
         // A banner loaded from a URL/file already brings its own mode + design,

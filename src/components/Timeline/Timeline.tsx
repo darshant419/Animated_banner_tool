@@ -173,6 +173,21 @@ export const Timeline: React.FC = () => {
     }
   }, [isPlaying, playheadTime]);
 
+  const formatTimecode = (sec: number) => {
+    const mins = Math.floor(sec / 60);
+    const secs = Math.floor(sec % 60);
+    const ms = Math.floor((sec % 1) * 100);
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`;
+  };
+
+  /** Directly update needle + ruler indicator + timecode via DOM (no React re-render). */
+  const updateNeedleDOM = (t: number) => {
+    const px = `${t * pps}px`;
+    if (needleRef.current) needleRef.current.style.transform = `translateX(${px})`;
+    if (rulerNeedleRef.current) rulerNeedleRef.current.style.left = px;
+    if (timecodeRef.current) timecodeRef.current.textContent = formatTimecode(t);
+  };
+
   useEffect(() => {
     if (!isPlaying) return;
     let raf: number;
@@ -210,7 +225,7 @@ export const Timeline: React.FC = () => {
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [isPlaying, totalDuration, loop, setIsPlaying, previewPaused, pps]);
+  }, [isPlaying, totalDuration, loop, setIsPlaying, previewPaused, pps, updateNeedleDOM]);
 
   const timeFromEvent = useCallback(
     (clientX: number, snap = snapToGrid) => {
@@ -226,14 +241,6 @@ export const Timeline: React.FC = () => {
     },
     [pps, totalDuration, snapToGrid],
   );
-
-  /** Directly update needle + ruler indicator + timecode via DOM (no React re-render). */
-  const updateNeedleDOM = (t: number) => {
-    const px = `${t * pps}px`;
-    if (needleRef.current) needleRef.current.style.transform = `translateX(${px})`;
-    if (rulerNeedleRef.current) rulerNeedleRef.current.style.left = px;
-    if (timecodeRef.current) timecodeRef.current.textContent = formatTimecode(t);
-  };
 
   const scrubTo = (t: number, syncStore = true) => {
     playheadRef.current = t;
@@ -511,13 +518,6 @@ else if (segmentId === 'loop-main') updateElement(elementId, { animationDelay: n
     }
     return list;
   }, [rulerEnd, pps]);
-
-  const formatTimecode = (sec: number) => {
-    const mins = Math.floor(sec / 60);
-    const secs = Math.floor(sec % 60);
-    const ms = Math.floor((sec % 1) * 100);
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${ms.toString().padStart(2, '0')}`;
-  };
 
   const models = useMemo(
     () => new Map(elements.map((el) => [el.id, buildTrackModel(el, totalDuration)])),

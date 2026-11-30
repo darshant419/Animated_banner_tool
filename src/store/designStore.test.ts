@@ -282,11 +282,11 @@ describe('designStore', () => {
 
         it('toggles autoKeyframe setting', () => {
             const store = useDesignStore.getState();
-            expect(store.autoKeyframe).toBe(true);
+            expect(store.autoKeyframe).toBe(false);
             store.toggleAutoKeyframe();
-            expect(useDesignStore.getState().autoKeyframe).toBe(false);
-            store.setAutoKeyframe(true);
             expect(useDesignStore.getState().autoKeyframe).toBe(true);
+            store.setAutoKeyframe(false);
+            expect(useDesignStore.getState().autoKeyframe).toBe(false);
         });
     });
 
