@@ -317,21 +317,18 @@ const buildLoopMainKeyframes = (el: DesignElement, totalDuration?: number): Anim
     const duration = el.animationDuration ?? 1;
     const pattern = presetToKeyframes(el, animation, delay, duration, el.enterEasing || 'power1.inOut');
     if (pattern.length === 0) return [];
-    let loopStart = 0;
-    if (el.enterAnimation && el.enterAnimation !== 'none') {
-        const enter = presetToKeyframes(el, el.enterAnimation, el.enterDelay ?? el.animationDelay ?? 0, undefined, el.enterEasing);
-        if (enter.length > 0) {
-            loopStart = Math.max(...enter.map((f) => f.time));
-        }
-    }
+    // The loop's absolute start position is computed by getElementKeyframes
+    // (loopMainFrames are shifted by mainEnd there). We generate the pattern
+    // starting at 0 so it is positioned correctly regardless of whether an
+    // entrance or distinct main animation precedes it.
     const frames: AnimationKeyframe[] = [];
     let offset = 0;
     const plays = getLoopPlays(el.animationLoopCount);
-    const bound = totalDuration && totalDuration > loopStart ? totalDuration : loopStart + duration * 20;
+    const bound = totalDuration && totalDuration > 0 ? totalDuration : duration * 20;
     let played = 0;
-    while (loopStart + offset < bound && (plays === 0 || played++ < plays)) {
+    while (offset < bound && (plays === 0 || played++ < plays)) {
         pattern.forEach((f) => {
-            frames.push({ ...f, id: uid(), time: loopStart + f.time + offset });
+            frames.push({ ...f, id: uid(), time: f.time + offset });
         });
         offset += duration;
     }
@@ -465,8 +462,10 @@ export const getElementKeyframes = (el: DesignElement, totalDuration?: number): 
         frames = [...enter, ...mainFrames, ...loopMainFrames, ...blocks];
     }
 
-    // Exit preset — scheduled after the element's own animation, however it was
-    // authored (preset or manual keyframes on the timeline).
+    // Exit preset — scheduled right after the main animation ends (mainEnd).
+    // For elements with a loop, the exit plays once the loop finishes; for
+    // infinite loops the exit naturally never triggers because the element
+    // never stops looping.
     const exit = el.exitAnimation && el.exitAnimation !== 'none'
         ? presetToKeyframes(exitFrom, el.exitAnimation, 0, undefined, el.exitEasing).map((f) => ({
             ...f,

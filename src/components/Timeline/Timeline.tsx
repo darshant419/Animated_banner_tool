@@ -405,8 +405,11 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
       if (segmentId === 'enter') updateElement(elementId, { enterDelay: next });
       else if (segmentId === 'main') {
         // A distinct main animation chains after the entrance: not movable.
-        if (!el.enterAnimation) updateElement(elementId, { enterDelay: next, animationDelay: next });
-else if (segmentId === 'loop-main') updateElement(elementId, { animationDelay: next });
+        if (!el.enterAnimation) {
+          updateElement(elementId, { enterDelay: next, animationDelay: next });
+        }
+      } else if (segmentId === 'loop-main') {
+        updateElement(elementId, { animationDelay: next });
       } else if (segmentId === 'exit') updateElement(elementId, { exitDelay: next });
       else if (segmentId === 'text') updateElement(elementId, { textAnimationDelay: next });
       else if (el.animations?.some((b) => b.id === segmentId)) {

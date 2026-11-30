@@ -669,7 +669,7 @@ const LEGACY: Record<string, string> = {
 export const LEGACY_ANIMATIONS = Object.entries(LEGACY).map(([id, label]) => ({ value: id, label }));
 
 /** Split text into characters and animate each one sequentially. */
-const splitTextChars = (base: ElementBaseState, duration: number, delay: number, el: DesignElement): AnimationKeyframe[] => {
+const splitTextChars = (_base: ElementBaseState, duration: number, delay: number, el: DesignElement): AnimationKeyframe[] => {
     const totalChars = (el.text || '').length;
     if (totalChars === 0) return [];
     const charDuration = duration / totalChars;
@@ -694,7 +694,7 @@ const splitTextChars = (base: ElementBaseState, duration: number, delay: number,
 };
 
 /** Split text into words and animate each one sequentially. */
-const splitTextWords = (base: ElementBaseState, duration: number, delay: number, el: DesignElement): AnimationKeyframe[] => {
+const splitTextWords = (_base: ElementBaseState, duration: number, delay: number, el: DesignElement): AnimationKeyframe[] => {
     const words = (el.text || '').split(/\s+/).filter((w) => w.length > 0);
     if (words.length === 0) return [];
     const wordDuration = duration / words.length;
@@ -727,7 +727,7 @@ register('text-char-fade-down', 'Char Fade Down', 'Text & Typography', (b, d, de
 register('text-word-fade', 'Word Fade', 'Text & Typography', (b, d, delay, el) =>
     splitTextWords(b, d, delay, el), { type: 'in' });
 /** Animated characters scaling up one by one. */
-register('text-char-scale', 'Char Scale In', 'Text & Typography', (b, d, delay, el) => {
+register('text-char-scale', 'Char Scale In', 'Text & Typography', (_b, d, delay, el) => {
     const totalChars = (el.text || '').length;
     if (totalChars === 0) return [];
     const charDuration = d / totalChars;

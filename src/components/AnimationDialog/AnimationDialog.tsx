@@ -5,7 +5,7 @@ import {
     ArrowUpLeft, ArrowUpRight, ArrowDownLeft, ArrowDownRight,
     Dot, Check, Zap, FastForward, RefreshCw, Type,
 } from 'lucide-react';
-import { useDesignStore } from '../../store/designStore';
+import { useDesignStore, type DesignElement } from '../../store/designStore';
 import {
     animationLabel,
     getPresetsForTab,
@@ -140,11 +140,18 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
     const handleSelectPreset = (presetId: string) => {
         if (!selectedElement) return;
         if (activeTab === 'in') {
-            updateElement(selectedElement.id, {
+            // Applying an entrance must not destroy an existing loop/main animation.
+            // Only clear the legacy `animation`/`animationLoop` fields when there is
+            // no loop already active; otherwise keep them so loop + entrance + exit
+            // can all coexist on the same element.
+            const updates: Partial<DesignElement> = {
                 enterAnimation: presetId === 'none' ? undefined : presetId,
-                animation: presetId === 'none' ? undefined : presetId,
-                animationLoop: false,
-            });
+            };
+            if (!(selectedElement.animationLoop === true)) {
+                updates.animation = presetId === 'none' ? undefined : presetId;
+                updates.animationLoop = false;
+            }
+            updateElement(selectedElement.id, updates);
         } else if (activeTab === 'loop') {
             // Emphasis/Loop presets (spin, pulse, float, ken burns…) are the
             // element's continuous "main" animation. Store on `animation` and
@@ -190,7 +197,15 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
         if (!selectedElement || currentPreset === 'none') return;
         elements.forEach((el) => {
             if (activeTab === 'in') {
-                updateElement(el.id, { enterAnimation: currentPreset, animation: currentPreset, animationDuration: currentDuration });
+                const updates: Partial<DesignElement> = {
+                    enterAnimation: currentPreset,
+                    animationDuration: currentDuration,
+                };
+                if (!(el.animationLoop === true)) {
+                    updates.animation = currentPreset;
+                    updates.animationLoop = false;
+                }
+                updateElement(el.id, updates);
             } else if (activeTab === 'loop') {
                 updateElement(el.id, { animation: currentPreset, animationLoop: true, animationDuration: currentDuration });
             } else if (activeTab === 'out') {
