@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Search, Upload, Image as ImageIcon, Video, Film, X, Loader2, Cloud, HardDrive } from 'lucide-react';
 import { useDesignStore } from '../../store/designStore';
+import { UploadLoadingOverlay } from '../Common/UploadLoadingOverlay';
 import {
     subscribeToAssets,
     uploadAndSaveAsset,
@@ -178,7 +179,8 @@ export const AssetsPanel: React.FC = () => {
     };
 
     return (
-        <div className="w-80 bg-[#15151c] border-r border-[#2a2a35] flex flex-col h-full z-10">
+        <>
+            <div className="w-80 bg-[#15151c] border-r border-[#2a2a35] flex flex-col h-full z-10">
             <div className="p-4 border-b border-[#232330]">
                 <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
@@ -301,5 +303,7 @@ export const AssetsPanel: React.FC = () => {
                 )}
             </div>
         </div>
+        <UploadLoadingOverlay visible={uploadingCount > 0} progress={uploadProgress} />
+        </>
     );
 };

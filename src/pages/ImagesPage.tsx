@@ -12,6 +12,7 @@ import {
     HardDrive,
 } from 'lucide-react';
 import { DashboardShell } from '../components/Shell/DashboardShell';
+import { UploadLoadingOverlay } from '../components/Common/UploadLoadingOverlay';
 import {
     subscribeToAssets,
     uploadAndSaveAsset,
@@ -251,6 +252,7 @@ export const ImagesPage: React.FC = () => {
                     </div>
                 )}
             </div>
+            <UploadLoadingOverlay visible={uploadProgress !== null} progress={uploadProgress ?? undefined} />
         </DashboardShell>
     );
 };
