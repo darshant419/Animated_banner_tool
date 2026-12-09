@@ -5,7 +5,7 @@ import {
     ArrowUpLeft, ArrowUpRight, ArrowDownLeft, ArrowDownRight,
     Dot, Check, Zap, FastForward, RefreshCw, Type,
 } from 'lucide-react';
-import { useDesignStore, type DesignElement } from '../../store/designStore';
+import { useDesignStore, getSelectedIds, type DesignElement } from '../../store/designStore';
 import {
     animationLabel,
     getPresetsForTab,
@@ -69,10 +69,44 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
     const {
         elements,
         selectedId,
-        updateElement,
+        selectedIds,
+        updateElements,
     } = useDesignStore();
 
-    const selectedElement = elements.find((el) => el.id === selectedId);
+    // Every selected layer: one, or a whole group / multi-selection. Presets
+    // and timing apply to all of them; the first one is shown in the controls.
+    const targets = useMemo(() => {
+        const ids = getSelectedIds({ selectedId, selectedIds });
+        return elements.filter((el) => ids.includes(el.id));
+    }, [elements, selectedId, selectedIds]);
+    const selectedElement: DesignElement | undefined = targets[0];
+    const isMulti = targets.length >= 2;
+    const wholeGroupName = useMemo(() => {
+        const gid = targets[0]?.groupId;
+        if (!isMulti || !gid || !targets.every((el) => el.groupId === gid)) return null;
+        return elements.filter((el) => el.groupId === gid).length === targets.length ? targets[0].groupName || 'Group' : null;
+    }, [elements, targets, isMulti]);
+
+    /** Patches every target in one undo step (a function patch is evaluated per layer). */
+    const updateTargets = (patch: Partial<DesignElement> | ((el: DesignElement) => Partial<DesignElement>), only = targets) => {
+        if (only.length === 0) return;
+        updateElements(Object.fromEntries(only.map((el) => [el.id, typeof patch === 'function' ? patch(el) : patch])));
+    };
+    const updateElement = (id: string, patch: Partial<DesignElement>) => updateElements({ [id]: patch });
+
+    // Group timing: entrances start together, or one by one `groupStep` apart
+    // (in layer order), from the earliest entrance of the selection.
+    const enterDelayOf = (el: DesignElement) => el.enterDelay ?? el.animationDelay ?? 0;
+    const groupStart = targets.length ? Math.min(...targets.map(enterDelayOf)) : 0;
+    const detectedStep = isMulti ? Math.round((enterDelayOf(targets[1]) - enterDelayOf(targets[0])) * 100) / 100 : 0;
+    const [groupStep, setGroupStep] = useState(detectedStep > 0 ? detectedStep : 0.2);
+    const groupPlaysTogether = isMulti && targets.every((el) => Math.abs(enterDelayOf(el) - groupStart) < 0.001);
+    const setGroupTiming = (together: boolean, step = groupStep) =>
+        updateTargets((el) => {
+            const delay = Math.round((groupStart + (together ? 0 : targets.indexOf(el) * step)) * 100) / 100;
+            // A lone preset on `animation` reads its delay from animationDelay too.
+            return !el.enterAnimation && el.animation ? { enterDelay: delay, animationDelay: delay } : { enterDelay: delay };
+        });
 
     const [activeTab, setActiveTab] = useState<AnimationStudioTab>(initialTab);
     const [searchQuery, setSearchQuery] = useState('');
@@ -98,7 +132,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
 
     const currentDuration = selectedElement?.animationDuration || 0.8;
     const currentDelay = activeTab === 'in'
-        ? (selectedElement?.enterDelay ?? selectedElement?.animationDelay ?? 0)
+        ? (isMulti ? groupStart : (selectedElement?.enterDelay ?? selectedElement?.animationDelay ?? 0))
         : activeTab === 'loop'
         ? (selectedElement?.animationDelay ?? 0)
         : (selectedElement?.exitDelay || 0);
@@ -140,30 +174,30 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
     const handleSelectPreset = (presetId: string) => {
         if (!selectedElement) return;
         if (activeTab === 'in') {
-            // Applying an entrance must not destroy an existing loop/main animation.
-            // Only clear the legacy `animation`/`animationLoop` fields when there is
-            // no loop already active; otherwise keep them so loop + entrance + exit
-            // can all coexist on the same element.
-            const updates: Partial<DesignElement> = {
-                enterAnimation: presetId === 'none' ? undefined : presetId,
-            };
-            if (!(selectedElement.animationLoop === true)) {
-                updates.animation = presetId === 'none' ? undefined : presetId;
-                updates.animationLoop = false;
-            }
-            updateElement(selectedElement.id, updates);
-        } else if (activeTab === 'loop') {
-            // Emphasis/Loop presets (spin, pulse, float, ken burns…) are the
-            // element's continuous "main" animation. Store on `animation` and
-            // flag `animationLoop` so the timeline repeats them forever.
-            updateElement(selectedElement.id, {
+            // An entrance must not destroy a running loop: the legacy
+            // `animation` field is only rewritten when no loop is active.
+            updateTargets((el) => {
+                const updates: Partial<DesignElement> = {
+                    enterAnimation: presetId === 'none' ? undefined : presetId,
+                };
+                if (!(el.animationLoop === true)) {
+                    updates.animation = presetId === 'none' ? undefined : presetId;
+                    updates.animationLoop = false;
+                }
+                return updates;
+            });
+            return;
+        }
+        if (activeTab === 'loop') {
+            updateTargets({
                 animation: presetId === 'none' ? undefined : presetId,
                 animationLoop: presetId !== 'none',
             });
-        } else if (activeTab === 'out') {
-            updateElement(selectedElement.id, {
-                exitAnimation: presetId === 'none' ? undefined : presetId,
-            });
+            return;
+        }
+        if (activeTab === 'out') {
+            updateTargets({ exitAnimation: presetId === 'none' ? undefined : presetId });
+            return;
         }
     };
 
@@ -179,18 +213,24 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
 
     const handleEasingSelect = (easingId?: string) => {
         if (!selectedElement) return;
-        if (activeTab === 'out') updateElement(selectedElement.id, { exitEasing: easingId });
-        else updateElement(selectedElement.id, { enterEasing: easingId });
+        if (activeTab === 'out') updateTargets({ exitEasing: easingId });
+        else updateTargets({ enterEasing: easingId });
     };
 
+    // The sequencer works on the selected group / layers, or the whole banner.
+    const sequenceTargets = isMulti ? targets : elements;
     const handleApplyStagger = () => {
-        const updates = applyStaggeredDelays(elements, staggerGap, staggerTarget === 'enter', staggerOrder);
+        // A selection keeps its start time; the whole banner starts at 0.
+        const offset = isMulti ? groupStart : 0;
+        const updates = applyStaggeredDelays(sequenceTargets, staggerGap, staggerTarget === 'enter', staggerOrder);
+        const patches: Record<string, Partial<DesignElement>> = {};
         updates.forEach((u) => {
-            if (u.id) {
-                if (staggerTarget === 'enter') updateElement(u.id, { enterDelay: u.enterDelay });
-                else updateElement(u.id, { animationDelay: u.animationDelay });
-            }
+            if (!u.id) return;
+            patches[u.id] = staggerTarget === 'enter'
+                ? { enterDelay: Math.round(((u.enterDelay || 0) + offset) * 100) / 100 }
+                : { animationDelay: Math.round(((u.animationDelay || 0) + offset) * 100) / 100 };
         });
+        updateElements(patches);
     };
 
     const handleApplyToAll = () => {
@@ -268,7 +308,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                             color: '#8080a0',
                                         }}
                                     >
-                                        {selectedElement.name || selectedElement.type}
+                                        {wholeGroupName
+                                            ? `${wholeGroupName} · ${targets.length} layers`
+                                            : isMulti ? `${targets.length} layers` : selectedElement.name || selectedElement.type}
                                     </span>
                                 ) : (
                                     <span className="text-[10px] font-medium" style={{ color: '#f0a050' }}>
@@ -328,8 +370,8 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                 {/* ── Content ──────────────────────────────────────────────── */}
                 {activeTab === 'text' ? (
                     <TextAnimationPanel
-                        element={selectedElement}
-                        onChange={(patch) => selectedElement && updateElement(selectedElement.id, patch)}
+                        element={targets.find((el) => el.type === 'text') || selectedElement}
+                        onChange={(patch) => updateTargets(patch, targets.filter((el) => el.type === 'text'))}
                     />
                 ) : activeTab !== 'sequence' ? (
                     <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-y-auto md:overflow-visible">
@@ -600,7 +642,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                         value={currentDuration}
                                         onChange={(e) => {
                                             const val = parseFloat(e.target.value);
-                                            if (selectedElement) updateElement(selectedElement.id, { animationDuration: val });
+                                            if (selectedElement) updateTargets({ animationDuration: val });
                                         }}
                                         className="w-full h-1 rounded-lg appearance-none cursor-pointer"
                                         style={{ accentColor: accent.color }}
@@ -610,7 +652,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                             <button
                                                 key={sec}
                                                 onClick={() => {
-                                                    if (selectedElement) updateElement(selectedElement.id, { animationDuration: sec });
+                                                    if (selectedElement) updateTargets({ animationDuration: sec });
                                                 }}
                                                 className="flex-1 py-1 text-[10px] font-medium rounded transition"
                                                 style={{
@@ -641,16 +683,65 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                         value={currentDelay}
                                         onChange={(e) => {
                                             const val = parseFloat(e.target.value);
-                                            if (selectedElement) {
-                                                if (activeTab === 'in') updateElement(selectedElement.id, { enterDelay: val });
-                                                else if (activeTab === 'out') updateElement(selectedElement.id, { exitDelay: val });
-                                                else updateElement(selectedElement.id, { animationDelay: val });
-                                            }
+                                            if (!selectedElement) return;
+                                            if (activeTab === 'in') {
+                                                // Moves the group's start; one-by-one offsets are kept.
+                                                const shift = val - (isMulti ? groupStart : enterDelayOf(selectedElement));
+                                                updateTargets((el) => ({ enterDelay: Math.max(0, Math.round((enterDelayOf(el) + shift) * 100) / 100) }));
+                                            } else if (activeTab === 'out') updateTargets({ exitDelay: val });
+                                            else updateTargets({ animationDelay: val });
                                         }}
                                         className="w-full h-1 rounded-lg appearance-none cursor-pointer"
                                         style={{ accentColor: '#8a8aaa' }}
                                     />
                                 </div>
+
+                                {/* Group: entrances together or one by one */}
+                                {isMulti && activeTab === 'in' && (
+                                    <div className="space-y-2" data-group-timing>
+                                        <span className="text-xs" style={{ color: '#8a8aaa' }}>
+                                            {wholeGroupName ? 'Group layers enter' : 'Selected layers enter'}
+                                        </span>
+                                        <div className="grid grid-cols-2 gap-1">
+                                            {([['together', 'Together'], ['one', 'One by one']] as const).map(([id, label]) => {
+                                                const active = (id === 'together') === groupPlaysTogether;
+                                                return (
+                                                    <button
+                                                        key={id}
+                                                        onClick={() => setGroupTiming(id === 'together')}
+                                                        className="py-1 text-[10px] font-medium rounded transition"
+                                                        style={{
+                                                            background: active ? `${accent.color}20` : '#13131e',
+                                                            border: `1px solid ${active ? accent.border : '#1e1e2e'}`,
+                                                            color: active ? accent.color : '#5a5a7a',
+                                                        }}
+                                                    >
+                                                        {label}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                        {!groupPlaysTogether && (
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-[10px]" style={{ color: '#5a5a7a' }}>Gap</span>
+                                                <input
+                                                    type="range"
+                                                    min="0.05" max="1.5" step="0.05"
+                                                    value={groupStep}
+                                                    aria-label="Gap between layers"
+                                                    onChange={(e) => {
+                                                        const step = parseFloat(e.target.value);
+                                                        setGroupStep(step);
+                                                        setGroupTiming(false, step);
+                                                    }}
+                                                    className="flex-1 h-1 rounded-lg appearance-none cursor-pointer"
+                                                    style={{ accentColor: accent.color }}
+                                                />
+                                                <span className="text-[10px] font-mono w-9 text-right" style={{ color: accent.color }}>{groupStep}s</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
 
                                 {/* Repeat count — loop tab only */}
                                 {activeTab === 'loop' && (
@@ -658,7 +749,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                         <span className="text-xs" style={{ color: '#8a8aaa' }}>Repeat</span>
                                         <LoopCountControl
                                             value={selectedElement?.animationLoopCount}
-                                            onChange={(n) => selectedElement && updateElement(selectedElement.id, { animationLoopCount: n })}
+                                            onChange={(n) => selectedElement && updateTargets({ animationLoopCount: n })}
                                             accent={accent.color}
                                             disabled={!selectedElement || currentPreset === 'none'}
                                         />
@@ -749,7 +840,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 Layer Sequencer & Auto-Stagger
                             </h3>
                             <p className="text-xs" style={{ color: '#5a5a7a' }}>
-                                Cascade all banner layers so elements enter smoothly one after another.
+                                {isMulti
+                                    ? `Cascade the ${targets.length} selected layers${wholeGroupName ? ` of ${wholeGroupName}` : ''} so they enter one after another.`
+                                    : 'Cascade all banner layers so elements enter smoothly one after another.'}
                             </p>
                         </div>
 
@@ -845,11 +938,11 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 style={{ background: '#0f0f1c', border: '1px solid #1e1e2e' }}
                             >
                                 <h4 className="text-[10px] font-semibold uppercase tracking-wider mb-3" style={{ color: '#5a5a7a' }}>
-                                    Layers ({elements.length})
+                                    Layers ({sequenceTargets.length})
                                 </h4>
 
                                 <div className="space-y-1.5 flex-1 overflow-y-auto pr-1">
-                                    {elements.map((el, i) => (
+                                    {sequenceTargets.map((el, i) => (
                                         <div
                                             key={el.id}
                                             className="flex items-center justify-between p-2 rounded-lg text-xs"
@@ -874,7 +967,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 </div>
 
                                 <button
-                                    onClick={() => elements.forEach((el) => updateElement(el.id, { enterDelay: 0, animationDelay: 0 }))}
+                                    onClick={() => updateTargets({ enterDelay: 0, animationDelay: 0 }, sequenceTargets)}
                                     className="mt-4 w-full py-2 rounded-xl text-xs font-medium transition"
                                     style={{ background: '#13131e', border: '1px solid #1e1e2e', color: '#6a6a8a' }}
                                     onMouseEnter={(e) => (e.currentTarget.style.color = '#a0a0c0')}
@@ -908,7 +1001,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                         <button
                             onClick={() => {
                                 if (activeTab === 'text') {
-                                    if (selectedElement) updateElement(selectedElement.id, { textAnimation: undefined });
+                                    updateTargets({ textAnimation: undefined }, targets.filter((el) => el.type === 'text'));
                                 } else {
                                     handleSelectPreset('none');
                                 }

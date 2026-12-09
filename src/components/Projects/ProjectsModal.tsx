@@ -22,6 +22,7 @@ import {
 } from '../../services/projectService';
 import { isFirebaseConfigured } from '../../services/firebase';
 import { useDesignStore } from '../../store/designStore';
+import { navigate } from '../../router/hashRouter';
 
 interface ProjectsModalProps {
     isOpen: boolean;
@@ -29,11 +30,7 @@ interface ProjectsModalProps {
 }
 
 export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose }) => {
-    const {
-        projectId: activeProjectId,
-        loadProjectState,
-        reset,
-    } = useDesignStore();
+    const activeProjectId = useDesignStore((s) => s.projectId);
 
     const [projects, setProjects] = useState<ProjectSummary[]>([]);
     const [loading, setLoading] = useState(false);
@@ -63,27 +60,17 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
 
     if (!isOpen) return null;
 
-    const handleOpenProject = async (summary: ProjectSummary) => {
-        setActionLoading(summary.id);
-        try {
-            const fullProject = await loadProject(summary.id);
-            if (fullProject) {
-                loadProjectState(fullProject);
-                onClose();
-            } else {
-                alert('Project not found or could not be loaded.');
-            }
-        } catch (err) {
-            console.error('Failed to open project:', err);
-            alert('Failed to load project details.');
-        } finally {
-            setActionLoading(null);
-        }
+    // Open through the route so the URL, the mode and auto-save all follow the
+    // opened banner (the current one's pending edits are saved on the way out).
+    const handleOpenProject = (summary: ProjectSummary) => {
+        onClose();
+        if (summary.id !== activeProjectId) navigate(`/builder/${summary.id}`);
     };
 
+    // New banners are named (and created as a project) first.
     const handleCreateNew = () => {
-        reset();
         onClose();
+        navigate('/new');
     };
 
     const handleDuplicateProject = async (e: React.MouseEvent, summary: ProjectSummary) => {

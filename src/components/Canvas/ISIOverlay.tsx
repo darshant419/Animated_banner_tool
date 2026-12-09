@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import type { DesignElement } from '../../store/designStore';
-import { getIsiBulletSpacing, getPiStripStyle } from '../../utils/bannerExport';
+import { buildIsiBulletCss, buildIsiLineHeightCss, getIsiLineHeight, getPiStripStyle } from '../../utils/bannerExport';
 interface ISIOverlayProps {
   element: DesignElement;
   isActive: boolean;
@@ -182,15 +182,10 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
   // exported banner. An ID scores 100 and wins, exactly like the exporter's
   // `#el-<id> .isi ul li`.
   const bulletScopeId = `isi-overlay-${(element.id || 'x').replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const bulletCss = useMemo(() => {
-    const { spacing, indent, itemIndent } = getIsiBulletSpacing(element);
-    return (
-      `#${bulletScopeId} .isi ul { padding-left: ${indent}px !important; } ` +
-      `#${bulletScopeId} .isi ul li { margin-bottom: ${spacing}px !important; margin-left: 0; ` +
-      `text-indent: -${itemIndent}px; padding-left: ${itemIndent}px; } ` +
-      `#${bulletScopeId} .isi ul li::before { left: -${itemIndent}px; }`
-    );
-  }, [element, bulletScopeId]);
+  const bulletCss = useMemo(
+    () => [...buildIsiBulletCss(bulletScopeId, element), ...buildIsiLineHeightCss(bulletScopeId, element)].join(' '),
+    [element, bulletScopeId],
+  );
 
   // Measure the scrollable content height (drives the scrollbar indicator and
   // maxScroll math). ResizeObserver catches async image/logo loading too.
@@ -340,7 +335,7 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
     fontFamily: element.isiFontFamily || 'Arial, Helvetica, sans-serif',
     fontWeight: element.isiFontWeight || 'normal',
     fontStyle: element.isiFontStyle || 'normal',
-    lineHeight: element.isiLineHeight || 1.4,
+    lineHeight: getIsiLineHeight(element) ?? 1.4,
     letterSpacing: `${element.isiLetterSpacing || 0}px`,
     border: `${element.isiBorderWidth || 0}px solid ${element.isiBorderColor || 'transparent'}`,
     overflow: 'hidden',

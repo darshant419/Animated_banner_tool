@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Toolbar, type ToolType } from '../Toolbar/Toolbar';
+import { InsertPanel } from '../InsertPanel/InsertPanel';
 import { PropertiesPanel } from '../PropertiesPanel/PropertiesPanel';
 import { DesignCanvas } from '../Canvas/DesignCanvas';
 import { useShallow } from 'zustand/react/shallow';
-import { useDesignStore, getArtboardPresets } from '../../store/designStore';
+import { useDesignStore, getArtboardPresets, getSelectedIds } from '../../store/designStore';
 import { VariationsPanel } from '../Variations/VariationsPanel';
 import { TemplatesPanel } from '../TemplatesPanel/TemplatesPanel';
 import { AssetsPanel } from '../AssetsPanel/AssetsPanel';
@@ -12,14 +13,13 @@ import { Timeline } from '../Timeline/Timeline';
 import { AnimationDialog, type AnimationStudioTab } from '../AnimationDialog/AnimationDialog';
 import { ProjectsModal } from '../Projects/ProjectsModal';
 import type { AppMode } from '../ModeSelect/ModeSelect';
-import { getTemplateById } from '../../templates/emrTemplates';
-import { saveProjectToFirestore } from '../../services/projectService';
 import { uploadProjectThumbnail } from '../../services/storageService';
 import { saveBannerTemplate } from '../../services/templateService';
 import { collectBannerImageUrls } from '../../utils/bannerImages';
 import { SaveTemplateDialog, type SaveTemplateValues } from '../Templates/SaveTemplateDialog';
 import { EditorHeader } from './EditorHeader';
 import { useMediaQuery, BREAKPOINTS } from '../../hooks/useMediaQuery';
+import { useProjectAutosave } from '../../hooks/useProjectAutosave';
 
 type MainLayoutProps = {
     mode: AppMode;
@@ -32,17 +32,11 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
         undo,
         redo,
         removeElement,
-        reset,
-        loadTemplate,
-        clearHistory,
+        duplicateElement,
         artboards,
-        activeArtboardId,
         addCampaignSizes,
         projectId,
         projectName,
-        setProjectId,
-        setIsSaving,
-        setLastSavedAt,
         canvasWidth,
         canvasHeight,
         totalDuration,
@@ -58,17 +52,11 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
         undo: s.undo,
         redo: s.redo,
         removeElement: s.removeElement,
-        reset: s.reset,
-        loadTemplate: s.loadTemplate,
-        clearHistory: s.clearHistory,
+        duplicateElement: s.duplicateElement,
         artboards: s.artboards,
-        activeArtboardId: s.activeArtboardId,
         addCampaignSizes: s.addCampaignSizes,
         projectId: s.projectId,
         projectName: s.projectName,
-        setProjectId: s.setProjectId,
-        setIsSaving: s.setIsSaving,
-        setLastSavedAt: s.setLastSavedAt,
         canvasWidth: s.canvasWidth,
         canvasHeight: s.canvasHeight,
         totalDuration: s.totalDuration,
@@ -138,53 +126,20 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
             );
         });
 
+    /**
+     * Every edit auto-saves into this banner's project. The Save button /
+     * Ctrl+S just saves immediately and refreshes the thumbnail.
+     */
+    const saveNow = useProjectAutosave(mode, captureCanvasThumbnail);
+
     const handleSaveProject = async () => {
-        setIsSaving(true);
         setSaveSuccess(false);
-
-        try {
-            const thumbnailDataUrl = await captureCanvasThumbnail();
-            const targetId = projectId || `proj_${Date.now()}`;
-            let thumbnailUrl: string | undefined = undefined;
-
-            if (thumbnailDataUrl) {
-                try {
-                    thumbnailUrl = await uploadProjectThumbnail(thumbnailDataUrl, targetId);
-                } catch (e) {
-                    console.warn('Could not upload thumbnail to storage:', e);
-                }
-            }
-
-            const savedId = await saveProjectToFirestore({
-                id: projectId || undefined,
-                name: projectName || 'Untitled Banner',
-                mode,
-                thumbnailUrl,
-                canvasWidth,
-                canvasHeight,
-                totalDuration,
-                loop,
-                canvasBackground,
-                canvasBackgroundImage,
-                useAsClickTag,
-                clickTagUrl,
-                clickTagTarget,
-                artboards,
-                activeArtboardId,
-                elements,
-                imageUrls: collectBannerImageUrls(elements, canvasBackgroundImage),
-                version: 1,
-            });
-
-            setProjectId(savedId);
-            setLastSavedAt(Date.now());
+        const ok = await saveNow({ thumbnail: 'force' });
+        if (ok) {
             setSaveSuccess(true);
             setTimeout(() => setSaveSuccess(false), 2500);
-        } catch (err) {
-            console.error('Failed to save project:', err);
-            alert('Failed to save project. Check console for error details.');
-        } finally {
-            setIsSaving(false);
+        } else {
+            alert('Could not save the banner. Auto-save will keep retrying — check your connection.');
         }
     };
 
@@ -251,37 +206,46 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
             } else if (isCtrlOrCmd && e.key === 'y') {
                 e.preventDefault();
                 redo();
-            } else if (e.key === 'Delete' || e.key === 'Backspace') {
+            } else {
+                // Selection shortcuts — ignored while typing in a field / text editor.
                 const target = e.target as HTMLElement;
-                if (!['INPUT', 'TEXTAREA'].includes(target.tagName) && selectedId) {
+                if (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+                const store = useDesignStore.getState();
+                const ids = getSelectedIds(store);
+
+                if (isCtrlOrCmd && e.key.toLowerCase() === 'd' && !e.shiftKey) {
+                    // Ctrl/Cmd + D duplicates (instead of the browser's "bookmark page").
+                    if (ids.length === 0) return;
                     e.preventDefault();
-                    removeElement(selectedId);
+                    if (ids.length === 1) duplicateElement(ids[0]);
+                    else store.duplicateElements(ids);
+                } else if (isCtrlOrCmd && e.key.toLowerCase() === 'g') {
+                    // Ctrl/Cmd + G groups the selection, + Shift ungroups it.
+                    e.preventDefault();
+                    if (ids.length === 0) return;
+                    if (e.shiftKey) {
+                        const groupIds = new Set(store.elements.filter((el) => ids.includes(el.id) && el.groupId).map((el) => el.groupId as string));
+                        groupIds.forEach((groupId) => useDesignStore.getState().ungroup(groupId));
+                    } else {
+                        store.groupElements(ids);
+                    }
+                } else if (isCtrlOrCmd && e.key.toLowerCase() === 'a') {
+                    // Ctrl/Cmd + A selects every visible, unlocked element.
+                    e.preventDefault();
+                    store.setSelection(store.elements.filter((el) => el.visible !== false && !el.locked).map((el) => el.id));
+                } else if (e.key === 'Escape' && ids.length > 0) {
+                    store.setSelection([]);
+                } else if ((e.key === 'Delete' || e.key === 'Backspace') && ids.length > 0) {
+                    e.preventDefault();
+                    if (ids.length === 1) removeElement(ids[0]);
+                    else store.removeElements(ids);
                 }
             }
         };
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [handleSaveProject, undo, redo, removeElement, selectedId, projectId, projectName, canvasWidth, canvasHeight, elements, artboards]);
-
-    useEffect(() => {
-        // A banner loaded from a URL/file already brings its own mode + design,
-        // so don't overwrite it with the default starter template.
-        if (projectId) return;
-
-        if (mode === 'animated') {
-            reset();
-            clearHistory();
-            return;
-        }
-
-        const emrTemplate = getTemplateById('emr-static-300x250');
-        if (emrTemplate && 'elements' in emrTemplate) {
-            reset();
-            loadTemplate(emrTemplate.elements, emrTemplate.width, emrTemplate.height);
-            clearHistory();
-        }
-    }, [mode, projectId, reset, loadTemplate, clearHistory]);
+    }, [handleSaveProject, undo, redo, removeElement, duplicateElement, selectedId, projectId, projectName, canvasWidth, canvasHeight, elements, artboards]);
 
     const isLg = useMediaQuery(BREAKPOINTS.lg);
     const isMd = useMediaQuery(BREAKPOINTS.md);
@@ -295,6 +259,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
     }, [selectedId, isMd, isXl]);
 
     const sidePanel =
+        activeTool === 'insert' ? <InsertPanel onClose={() => setActiveTool('select')} /> :
         activeTool === 'layers' ? <LayersPanel /> :
         activeTool === 'assets' ? <AssetsPanel /> :
         activeTool === 'templates' ? <TemplatesPanel /> :

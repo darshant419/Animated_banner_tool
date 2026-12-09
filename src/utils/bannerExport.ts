@@ -105,6 +105,12 @@ export interface ElementAnimationCssOptions {
     elY: number;
     /** Master timeline length; keyframe times become percentages of it. */
     totalDuration: number;
+    /**
+     * Builds the full CSS `filter` for an animated blur value. Images pass
+     * one so an animated blur keeps the image's own blur and drop shadow
+     * (a keyframe `filter` replaces the element's static one while it runs).
+     */
+    filterForBlur?: (blur: number) => string;
 }
 
 export interface ElementAnimationCss {
@@ -131,6 +137,7 @@ export const buildElementAnimationCss = ({
     elX,
     elY,
     totalDuration,
+    filterForBlur,
 }: ElementAnimationCssOptions): ElementAnimationCss | null => {
     if (frames.length === 0) return null;
 
@@ -178,7 +185,10 @@ export const buildElementAnimationCss = ({
         parts.push('transform: ' + transformStr + ';');
 
         if (k.letterSpacing !== undefined) parts.push('letter-spacing: ' + k.letterSpacing + 'px;');
-        if (k.blur !== undefined && !skipBlur) parts.push('filter: blur(' + k.blur + 'px);');
+        if (k.blur !== undefined && !skipBlur) {
+            const filter = filterForBlur ? filterForBlur(k.blur) || 'none' : 'blur(' + k.blur + 'px)';
+            parts.push('filter: ' + filter + ';');
+        }
 
         // Per-keyframe easing: the `animation` shorthand sets `linear`, and this
         // overrides the interpolation of the segment starting at this frame, so
@@ -366,8 +376,14 @@ const ISI_BULLET_SPACING_DEFAULT = 4;
  * tray's own padding instead of being pushed in by an extra step.
  */
 const ISI_BULLET_INDENT_DEFAULT = 0;
-/** Default gap between the bullet glyph and the text (reference EMR banner). */
-const ISI_BULLET_GAP_DEFAULT = 2;
+/** Default gap between the bullet glyph and the text, in px. */
+const ISI_BULLET_GAP_DEFAULT = 4;
+/**
+ * Width reserved for the bullet glyph itself. The "2" glyph is drawn at a
+ * fixed 12px bold Arial by the base stylesheets (about 4.2px wide), so this
+ * does not depend on the ISI font size.
+ */
+const ISI_BULLET_GLYPH_WIDTH = 5;
 
 /**
  * Resolved spacing values for an ISI bullet list.
@@ -383,7 +399,7 @@ export interface IsiBulletSpacing {
     indent: number;
     /** Gap between the bullet glyph and the text (hanging indent). */
     gap: number;
-    /** Left offset of the item content, used to line up wrapped lines. */
+    /** Left offset of the item text (glyph + gap); wrapped lines line up with it. */
     itemIndent: number;
 }
 
@@ -401,18 +417,23 @@ export const getIsiBulletSpacing = (el: Pick<DesignElement, 'isiBulletSpacing' |
         spacing: clamp(el.isiBulletSpacing, ISI_BULLET_SPACING_DEFAULT),
         indent: clamp(el.isiBulletIndent, ISI_BULLET_INDENT_DEFAULT),
         gap,
-        // The hanging indent: the bullet is drawn by ::before at 0 and the text
-        // is pushed right by `gap`, so wrapped lines align under the first word.
-        itemIndent: gap,
+        // The hanging indent: the bullet sits in a box of this width at the
+        // start of the item, so the first word starts `gap` px after the glyph
+        // and wrapped lines align under it.
+        itemIndent: ISI_BULLET_GLYPH_WIDTH + gap,
     };
 };
 
 /**
  * CSS declarations overriding the default ISI bullet list for one element.
+ * Used by both the exported banner and the canvas preview (ISIOverlay).
  *
- * The base stylesheet positions the bullet with `text-indent` + `margin-left`;
- * setting `padding-left` and a matching `text-indent` here keeps wrapped lines
- * aligned under the first character at any gap the designer picks.
+ * The bullet is an inline-block `::before`, so it cannot be moved with
+ * `left`. Instead it gets a fixed-width box (glyph + gap) and the item a
+ * matching hanging indent (`padding-left` with a negative `text-indent`): the
+ * text starts after a real gap and wrapped lines line up under the first
+ * word. The `::before` resets `text-indent`, which it would otherwise inherit
+ * and use to push the glyph out of its own box.
  *
  * `!important` is required, not cosmetic. The ISI templates tag their bullet
  * items with utility classes (`.mb-7`, `.mb-10`, ...) which are themselves
@@ -420,14 +441,39 @@ export const getIsiBulletSpacing = (el: Pick<DesignElement, 'isiBulletSpacing' |
  * the template class and the Gap control would appear to do nothing. The ID
  * selector alone cannot outrank an `!important` declaration.
  */
-export const buildIsiBulletCss = (id: string, el: DesignElement): string[] => {
+export const buildIsiBulletCss = (id: string, el: Pick<DesignElement, 'isiBulletSpacing' | 'isiBulletIndent' | 'isiBulletGap'>): string[] => {
     const { spacing, indent, itemIndent } = getIsiBulletSpacing(el);
 
     return [
         '#' + id + ' .isi ul { padding-left: ' + indent + 'px !important; }',
         '#' + id + ' .isi ul li { margin-bottom: ' + spacing + 'px !important; margin-left: 0; text-indent: -' + itemIndent + 'px; padding-left: ' + itemIndent + 'px; }',
-        '#' + id + ' .isi ul li::before { left: -' + itemIndent + 'px; }',
+        // line-height: inherit keeps the bullet level with its text when a
+        // paragraph or the whole ISI uses a taller line height.
+        '#' + id + ' .isi ul li::before { width: ' + itemIndent + 'px; text-indent: 0; line-height: inherit; }',
     ];
+};
+
+/**
+ * The ISI's own line height (unitless multiplier), or undefined when unset or
+ * invalid so the base stylesheet's 14px lines apply unchanged.
+ */
+export const getIsiLineHeight = (el: Pick<DesignElement, 'isiLineHeight'>): number | undefined => {
+    const value = el.isiLineHeight;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+    return Math.min(4, Math.max(0.5, value));
+};
+
+/**
+ * CSS for the ISI "Line Height" setting. The base stylesheets give h2, p and
+ * ul a fixed `line-height: 14px`, which overrides anything set on the tray,
+ * so the setting is applied to those blocks directly (ID scope beats the
+ * class rules in the canvas and the export). A line height set on a single
+ * paragraph in the ISI editor is an inline style and still wins over this.
+ */
+export const buildIsiLineHeightCss = (id: string, el: Pick<DesignElement, 'isiLineHeight'>): string[] => {
+    const lineHeight = getIsiLineHeight(el);
+    if (lineHeight === undefined) return [];
+    return ['#' + id + ' .isi h2, #' + id + ' .isi p, #' + id + ' .isi ul { line-height: ' + lineHeight + '; }'];
 };
 
 /** Safely embeds a value as a JavaScript string literal (never breaks parsing). */

@@ -1,4 +1,4 @@
-import React, { useRef, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { useDesignStore, CLICK_TAG_NAMES, type LinkClickTag } from '../../store/designStore';
 import { EASINGS } from '../../utils/keyframes';
 import { getAnimationGroupsForTab, animationLabel, isAnimistaLoop } from '../../utils/animations';
@@ -14,13 +14,20 @@ import {
 } from '../../utils/bannerExport';
 
 import {
-    ArrowUp, ArrowDown, ChevronsUp, ChevronsDown,
+    ArrowUp, ArrowDown, ChevronsUp, ChevronsDown, Copy,
     AlignLeft, AlignCenter, AlignRight,
-    Bold, Italic, Underline, Link as LinkIcon, Type, List, Sparkles, Upload, ExternalLink, RotateCcw,
+    Bold, Italic, Underline, Link as LinkIcon, Sparkles, Upload, ExternalLink, RotateCcw,
+    Lock, LockOpen, Proportions,
 } from 'lucide-react';
-import { uploadMediaAsset } from '../../services/storageService';
+import { uploadAndSaveAsset } from '../../services/assetService';
 import { TEXT_ANIMATIONS } from '../../utils/textAnimations';
+import { WEB_FONTS } from '../../utils/webFonts';
+import { ShapeStyleSection } from './ShapeStyleSection';
+import { ImageEffectsSection } from './ImageEffectsSection';
+import { getOriginalRatioHeight, isAspectRatioLocked, resizeElementBox } from '../../utils/imageEffects';
+import { AlignControls, MultiSelectionPanel } from './AlignControls';
 import { LoopCountControl } from '../Animation/LoopCountControl';
+import { IsiRichTextEditor } from '../Common/IsiRichTextEditor';
 
 /**
  * Preset options come straight from the shared Animista catalog, grouped by
@@ -74,12 +81,14 @@ export const PropertiesPanel: React.FC = () => {
     const {
         elements,
         selectedId,
+        selectedIds,
         selectElement,
         selectedKeyframe,
         updateElement,
         updateKeyframe,
         removeKeyframe,
         reorderElement,
+        duplicateElement,
         canvasWidth,
         canvasHeight,
         canvasBackground,
@@ -98,9 +107,9 @@ export const PropertiesPanel: React.FC = () => {
         clickTagUrl,
         clickTagTarget,
         setClickTag,
+        projectId,
     } = useDesignStore();
 
-        const isiTextareaRef = useRef<HTMLTextAreaElement>(null);
     const [isiPaddingExpanded, setIsiPaddingExpanded] = React.useState(false);
     const [isiMarginExpanded, setIsiMarginExpanded] = React.useState(false);
 
@@ -196,40 +205,18 @@ export const PropertiesPanel: React.FC = () => {
     const hasEntrance = entranceValue !== 'none';
     const hasExit = exitValue !== 'none';
 
-    const wrapSelection = (before: string, after: string) => {
-        if (!isiTextareaRef.current || !selectedElement) return;
-        
-        const start = isiTextareaRef.current.selectionStart;
-        const end = isiTextareaRef.current.selectionEnd;
-        const text = selectedElement.isiText || '';
-        
-        const selectedText = text.substring(start, end);
-        const newText = text.substring(0, start) + before + selectedText + after + text.substring(end);
-        
-        handleChange('isiText', newText);
-        
-        // Restore focus and selection
-        setTimeout(() => {
-            if (isiTextareaRef.current) {
-                isiTextareaRef.current.focus();
-                isiTextareaRef.current.setSelectionRange(start + before.length, end + before.length);
-            }
-        }, 0);
-    };
-
-    const insertList = () => {
-        const listText = `<ul>\n  <li>List item 1</li>\n  <li>List item 2</li>\n</ul>\n`;
-        handleChange('isiText', (selectedElement?.isiText || '') + listText);
-    };
+    // 2+ elements selected: alignment / group actions instead of one element's properties.
+    if (selectedIds.length >= 2) return <MultiSelectionPanel />;
 
     if (!selectedElement) {
         return (
-            <div className="w-80 bg-[#15151c] border-l border-[#2a2a35] p-6 overflow-y-auto z-10">
+            <div className="w-80 bg-[#15151c] border-l border-[#2a2a35] p-6 overflow-y-auto overflow-x-hidden z-10">
                 <h2 className="text-xl font-bold mb-6">Canvas Settings</h2>
                 <div className="space-y-6">
                     <div>
                         <label className="text-xs font-medium text-gray-400 uppercase block mb-3">Background</label>
-                        <div className="grid grid-cols-2 gap-4">
+                        {/* Color and image on separate rows: side by side they don't fit the panel. */}
+                        <div className="space-y-4">
                             <div>
                                 <label className="text-xs text-gray-400 mb-1 block">Color</label>
                                 <div className="flex items-center gap-2">
@@ -244,13 +231,13 @@ export const PropertiesPanel: React.FC = () => {
                             </div>
                             <div>
                                 <label className="text-xs text-gray-400 mb-1 block">Background Image</label>
-                                <div className="flex gap-1.5">
+                                <div className="flex gap-1.5 min-w-0">
                                     <input
                                         type="text"
                                         placeholder="https://..."
                                         value={canvasBackgroundImage || ''}
                                         onChange={(e) => setCanvasBackgroundImage(e.target.value || undefined)}
-                                        className="flex-1 border border-[#2a2a35] rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-[#1a1a21] text-gray-100"
+                                        className="flex-1 min-w-0 border border-[#2a2a35] rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-[#1a1a21] text-gray-100"
                                     />
                                     <label className="px-2 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-medium rounded border border-red-500/30 cursor-pointer transition flex items-center gap-1 shrink-0">
                                         <Upload size={12} />
@@ -263,7 +250,8 @@ export const PropertiesPanel: React.FC = () => {
                                                 const file = e.target.files?.[0];
                                                 if (!file) return;
                                                 try {
-                                                    const res = await uploadMediaAsset(file);
+                                                    // Stored in this banner's own image folder.
+                                                    const res = await uploadAndSaveAsset(file, undefined, projectId || undefined);
                                                     setCanvasBackgroundImage(res.downloadUrl);
                                                 } catch (err) {
                                                     console.error('Failed to upload bg image:', err);
@@ -497,7 +485,7 @@ export const PropertiesPanel: React.FC = () => {
 
 
 return (
-    <div className="w-72 sm:w-80 bg-[#15151c] border-l border-[#2a2a35] flex flex-col overflow-y-auto z-10">
+    <div className="w-72 sm:w-80 bg-[#15151c] border-l border-[#2a2a35] flex flex-col overflow-y-auto overflow-x-hidden z-10">
         <div className="p-4 border-b border-[#232330]">
             <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-gray-100">Properties</h2>
@@ -515,6 +503,8 @@ return (
         </div>
 
         <div className="p-4 space-y-6">
+            <AlignControls count={1} />
+
             {/* Layer Management */}
             <div className="space-y-3">
                 <label className="text-xs font-medium text-gray-400 uppercase">Layering</label>
@@ -523,6 +513,13 @@ return (
                         <button onClick={() => reorderElement(selectedElement.id, 'down')} className="p-2 hover:bg-[#26262f] rounded" title="Send Backward"><ArrowDown size={16} /></button>
                         <button onClick={() => reorderElement(selectedElement.id, 'top')} className="p-2 hover:bg-[#26262f] rounded" title="Bring to Front"><ChevronsUp size={16} /></button>
                         <button onClick={() => reorderElement(selectedElement.id, 'bottom')} className="p-2 hover:bg-[#26262f] rounded" title="Send to Back"><ChevronsDown size={16} /></button>
+                        <button
+                            onClick={() => duplicateElement(selectedElement.id)}
+                            className="ml-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-red-600 text-xs font-medium text-white hover:bg-red-700 shadow-sm transition"
+                            title="Duplicate (Ctrl + D)"
+                        >
+                            <Copy size={13} /> Duplicate
+                        </button>
                     </div>
                 </div>
 
@@ -755,26 +752,54 @@ return (
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3 mt-2">
+                    <div className={`grid gap-3 mt-2 items-end ${selectedElement.type === 'image' ? 'grid-cols-[1fr_auto_1fr] !gap-2' : 'grid-cols-2'}`}>
                         <div>
                             <label className="text-xs text-gray-400 mb-1 block">Width</label>
                             <input
                                 type="number"
+                                min={1}
                                 value={Math.round(selectedElement.width || 0)}
-                                onChange={(e) => handleChange('width', Number(e.target.value))}
+                                onChange={(e) => updateElement(selectedElement.id, resizeElementBox(selectedElement, 'width', Number(e.target.value)))}
                                 className="w-full border border-[#2a2a35] rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-[#1a1a21] text-gray-100"
                             />
                         </div>
+                        {selectedElement.type === 'image' && (() => {
+                            const locked = isAspectRatioLocked(selectedElement);
+                            return (
+                                <button
+                                    type="button"
+                                    onClick={() => handleChange('lockAspectRatio', !locked)}
+                                    aria-pressed={locked}
+                                    aria-label="Lock proportions"
+                                    title={locked
+                                        ? 'Proportions locked: width and height change together (corner handles on the canvas). Click to unlock.'
+                                        : 'Proportions unlocked: width and height change separately. Click to lock.'}
+                                    className={`h-[34px] w-8 flex items-center justify-center rounded border transition ${locked
+                                        ? 'border-red-500/50 bg-red-500/10 text-red-400'
+                                        : 'border-[#2a2a35] text-gray-500 hover:text-gray-300'}`}
+                                >
+                                    {locked ? <Lock size={13} /> : <LockOpen size={13} />}
+                                </button>
+                            );
+                        })()}
                         <div>
                             <label className="text-xs text-gray-400 mb-1 block">Height</label>
                             <input
                                 type="number"
+                                min={1}
                                 value={Math.round(selectedElement.height || 0)}
-                                onChange={(e) => handleChange('height', Number(e.target.value))}
+                                onChange={(e) => updateElement(selectedElement.id, resizeElementBox(selectedElement, 'height', Number(e.target.value)))}
                                 className="w-full border border-[#2a2a35] rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-[#1a1a21] text-gray-100"
                             />
                         </div>
                     </div>
+                    {selectedElement.type === 'image' && (
+                        <p className="text-[10px] text-gray-500 -mt-1">
+                            {isAspectRatioLocked(selectedElement)
+                                ? 'Proportions locked. Hold Shift on a corner handle to stretch freely.'
+                                : 'Proportions unlocked — the image can be stretched.'}
+                        </p>
+                    )}
 
                     <div className="grid grid-cols-2 gap-3 mt-2">
                         <div>
@@ -789,7 +814,22 @@ return (
                     </div>
 
                     {selectedElement.type === 'image' && selectedElement.src && (
-                        <div className="mt-2">
+                        <div className="mt-2 space-y-2">
+                            {(() => {
+                                const originalHeight = getOriginalRatioHeight(selectedElement);
+                                if (originalHeight === null || Math.abs(originalHeight - (selectedElement.height || 0)) < 0.5) return null;
+                                return (
+                                    <button
+                                        type="button"
+                                        onClick={() => updateElement(selectedElement.id, { height: originalHeight })}
+                                        className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded bg-white/5 hover:bg-white/10 text-xs font-medium text-gray-300 hover:text-white border border-[#2a2a35] hover:border-gray-500 transition"
+                                        title="Keep the width and fix the height so the image is no longer stretched"
+                                    >
+                                        <Proportions size={12} />
+                                        <span>Restore Original Proportions</span>
+                                    </button>
+                                );
+                            })()}
                             <button
                                 type="button"
                                 onClick={() => {
@@ -920,6 +960,18 @@ return (
                     </div>
                 )}
 
+                {/* Image opacity / blur / shadow */}
+                <ImageEffectsSection
+                    element={selectedElement}
+                    onChange={(patch) => updateElement(selectedElement.id, patch)}
+                />
+
+                {/* Rect / circle fill (solid or gradient) and line styling */}
+                <ShapeStyleSection
+                    element={selectedElement}
+                    onChange={(patch) => updateElement(selectedElement.id, patch)}
+                />
+
                 {/* Text Specific */}
                 {selectedElement.type === 'text' && (
                     <div className="space-y-4 border-t border-[#232330] pt-4">
@@ -1020,6 +1072,11 @@ return (
                                     <option value="Georgia">Georgia</option>
                                     <option value="Impact">Impact</option>
                                     <option value="Comic Sans MS">Comic Sans MS</option>
+                                    <optgroup label="Web Fonts">
+                                        {WEB_FONTS.map((f) => (
+                                            <option key={f.family} value={f.value} style={{ fontFamily: f.value }}>{f.family}</option>
+                                        ))}
+                                    </optgroup>
                                 </select>
                             </div>
 
@@ -1553,56 +1610,12 @@ return (
                         <div className="space-y-4">
                             {/* Content */}
                             <div>
-                                <div className="flex items-center justify-between mb-1.5 ">
-                                    <label className="text-xs text-gray-400 font-medium">ISI Text (HTML Supported)</label>
-                                    <div className="flex gap-1">
-                                        <button 
-                                            onClick={() => wrapSelection('<b>', '</b>')}
-                                            className="p-1 hover:bg-[#26262f] rounded text-gray-400 transition-colors" 
-                                            title="Bold"
-                                        >
-                                            <Bold size={14} />
-                                        </button>
-                                        <button 
-                                            onClick={() => wrapSelection('<i>', '</i>')}
-                                            className="p-1 hover:bg-[#26262f] rounded text-gray-400 transition-colors" 
-                                            title="Italic"
-                                        >
-                                            <Italic size={14} />
-                                        </button>
-                                        <button 
-                                            onClick={() => wrapSelection('<u>', '</u>')}
-                                            className="p-1 hover:bg-[#26262f] rounded text-gray-400 transition-colors" 
-                                            title="Underline"
-                                        >
-                                            <Underline size={14} />
-                                        </button>
-                                        <button 
-                                            onClick={() => wrapSelection('<a href="#" style="color:#0000ff; text-decoration:underline;">', '</a>')}
-                                            className="p-1 hover:bg-[#26262f] rounded text-gray-400 transition-colors" 
-                                            title="Link"
-                                        >
-                                            <LinkIcon size={14} />
-                                        </button>
-                                        <button onClick={insertList} className="p-1 hover:bg-[#26262f] rounded text-gray-400 transition-colors" title="Add List">
-                                            <List size={14} />
-                                        </button>
-                                        <button 
-                                            onClick={() => wrapSelection('<span style="color:#0000ff;">', '</span>')}
-                                            className="p-1 hover:bg-[#26262f] rounded text-gray-400 transition-colors" 
-                                            title="Blue Text"
-                                        >
-                                            <Type size={14} className="text-red-500" />
-                                        </button>
-                                    </div>
-                                </div>
-                                <textarea
-                                    ref={isiTextareaRef}
+                                <label className="text-xs text-gray-400 font-medium mb-1.5 block">ISI Text</label>
+                                <IsiRichTextEditor
                                     value={selectedElement.isiText || ''}
-                                    onChange={(e) => handleChange('isiText', e.target.value)}
-                                    rows={8}
-                                    className="w-full border border-[#2a2a35] rounded-lg px-3 py-2 text-sm focus:border-red-500 focus:ring-1 focus:ring-red-500/30 focus:outline-none resize-none bg-[#1a1a21] transition-all font-mono"
-                                    placeholder="Enter ISI text content..."
+                                    onChange={(html) => handleChange('isiText', html)}
+                                    minHeight={180}
+                                    maxHeight={360}
                                 />
 
                                 {/* Click tags for the links INSIDE the ISI text (medwatch,
@@ -1620,7 +1633,7 @@ return (
 
                                     {isiAnchors.length === 0 ? (
                                         <p className="text-[10px] text-gray-500">
-                                            No links found in the ISI text. Add an <span className="font-mono">&lt;a href="..."&gt;</span> to make it clickable.
+                                            No links in the ISI text yet. Select some text and click the link button to make it clickable.
                                         </p>
                                     ) : (
                                         <div className="space-y-1.5">
@@ -1719,7 +1732,7 @@ return (
                                                     const file = e.target.files?.[0];
                                                     if (!file) return;
                                                     try {
-                                                        const res = await uploadMediaAsset(file);
+                                                        const res = await uploadAndSaveAsset(file, undefined, projectId || undefined);
                                                         handleChange('isiLogoSrc', res.downloadUrl);
                                                     } catch (err) {
                                                         console.error('Failed to upload ISI logo:', err);
@@ -2090,9 +2103,12 @@ return (
                                         <input
                                             type="number"
                                             step="0.1"
-                                            title="Line height"
-                                            value={selectedElement.isiLineHeight || 1.4}
-                                            onChange={(e) => handleChange('isiLineHeight', Number(e.target.value))}
+                                            min={0.5}
+                                            max={4}
+                                            title="Line height of the whole ISI (× font size). Leave empty for the standard 14px lines. Single paragraphs can be changed in the ISI text toolbar."
+                                            placeholder="Auto"
+                                            value={selectedElement.isiLineHeight ?? ''}
+                                            onChange={(e) => handleChange('isiLineHeight', e.target.value === '' ? undefined : Number(e.target.value))}
                                             className="w-full border border-[#232330] rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-[#1a1a21] text-gray-100"
                                         />
                                     </div>
@@ -2127,6 +2143,11 @@ return (
                                             <option value="Tahoma, sans-serif">Tahoma</option>
                                             <option value="Impact, sans-serif">Impact</option>
                                             <option value="'Comic Sans MS', cursive">Comic Sans MS</option>
+                                            <optgroup label="Web Fonts">
+                                                {WEB_FONTS.map((f) => (
+                                                    <option key={f.family} value={f.value} style={{ fontFamily: f.value }}>{f.family}</option>
+                                                ))}
+                                            </optgroup>
                                         </select>
                                     </div>
                                 </div>

@@ -1,11 +1,32 @@
 import React from 'react';
-import { Stage, Layer, Rect, Circle, Text, Image as KonvaImage, Path } from 'react-konva';
+import { Stage, Layer, Rect, Circle, Line, Text, Image as KonvaImage, Path } from 'react-konva';
 import { useDesignStore, reflowElements, type DesignElement } from '../../store/designStore';
-import useImage from 'use-image';
 import { ISIScroll } from '../Canvas/ISIScroll';
+import { getKonvaFillProps, getLineDash } from '../../utils/shapeFill';
+
+// Image loader for normal canvas rendering.
+// crossOrigin is NOT set here so that images render correctly from any source.
+function useImageWithCrossOrigin(src: string): [HTMLImageElement | null] {
+  const [img, setImg] = React.useState<HTMLImageElement | null>(null);
+  React.useEffect(() => {
+    if (!src) {
+      setImg(null);
+      return;
+    }
+    const image = new Image();
+    image.src = src;
+    image.onload = () => setImg(image);
+    image.onerror = () => setImg(null);
+    return () => {
+      image.onload = null;
+      image.onerror = null;
+    };
+  }, [src]);
+  return [img];
+}
 
 const URLImage = ({ image, ...props }: any) => {
- const [img] = useImage(image.src);
+ const [img] = useImageWithCrossOrigin(image.src);
  return <KonvaImage image={img} {...props} />;
 };
 
@@ -55,8 +76,27 @@ const VariationThumbnail = ({
  visible: el.visible !== false,
  };
 
- if (el.type === 'rect') return <Rect key={props.id} {...props} />;
- if (el.type === 'circle') return <Circle key={props.id} {...props} radius={(el.width || 100) / 2} />;
+ if (el.type === 'rect') return <Rect key={props.id} {...props} {...getKonvaFillProps(el, el.width || 300, el.height || 200)} />;
+ if (el.type === 'circle') return <Circle key={props.id} {...props} radius={(el.width || 100) / 2} {...getKonvaFillProps(el, el.width || 100, el.width || 100, true)} />;
+ if (el.type === 'line') {
+ const thickness = Math.max(1, el.strokeWidth || 2);
+ const midY = (el.height || thickness) / 2;
+ return (
+ <Line
+ key={props.id}
+ x={el.x}
+ y={el.y}
+ rotation={el.rotation || 0}
+ visible={props.visible}
+ opacity={(el.opacity ?? 100) / 100}
+ points={[0, midY, el.width || 200, midY]}
+ stroke={el.stroke || '#000000'}
+ strokeWidth={thickness}
+ dash={getLineDash(el.lineStyle, thickness)}
+ lineCap={el.lineStyle === 'dotted' ? 'round' : 'butt'}
+ />
+ );
+ }
  if (el.type === 'text') return (
  <Text
  key={props.id}

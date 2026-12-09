@@ -19,8 +19,7 @@ import {
     type BannerTemplateSummary,
 } from '../services/templateService';
 import { BANNER_TEMPLATES } from '../templates/emrTemplates';
-import { useDesignStore } from '../store/designStore';
-import { navigate } from '../router/hashRouter';
+import { useTemplateBannerStarter } from '../components/Projects/useTemplateBannerStarter';
 import { formatRelativeTime } from '../utils/format';
 
 type TemplateTab = 'saved' | 'built-in';
@@ -38,7 +37,7 @@ export const TemplatesPage: React.FC = () => {
     const [category, setCategory] = useState('All');
     const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-    const { loadTemplate, loadTemplateState } = useDesignStore();
+    const { dialog: newBannerDialog, startFromBuiltIn, startFromSaved } = useTemplateBannerStarter();
 
     const fetchTemplates = async () => {
         setLoading(true);
@@ -83,8 +82,7 @@ export const TemplatesPage: React.FC = () => {
                 alert('Template not found.');
                 return;
             }
-            loadTemplateState(template);
-            navigate('/builder');
+            startFromSaved(template);
         } catch (err) {
             console.error('Failed to open template:', err);
             alert('Failed to open template.');
@@ -314,15 +312,7 @@ export const TemplatesPage: React.FC = () => {
                                     </span>
                                     <div className="flex items-center gap-2 mt-3">
                                         <button
-                                            onClick={() => {
-                                                loadTemplate(
-                                                    template.elements,
-                                                    template.width,
-                                                    template.height,
-                                                    template.totalDuration,
-                                                );
-                                                navigate('/builder');
-                                            }}
+                                            onClick={() => startFromBuiltIn(template)}
                                             className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-red-600 text-white hover:bg-red-700"
                                         >
                                             <Play size={11} /> Use
@@ -347,6 +337,7 @@ export const TemplatesPage: React.FC = () => {
                     </div>
                 )}
             </div>
+            {newBannerDialog}
         </DashboardShell>
     );
 };

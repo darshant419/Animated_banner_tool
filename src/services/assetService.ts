@@ -3,13 +3,16 @@ import {
     doc,
     setDoc,
     deleteDoc,
+    getDocs,
     onSnapshot,
     query,
     orderBy,
     serverTimestamp,
+    type DocumentData,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
 import { uploadMediaAsset, deleteMediaAsset } from './storageService';
+import { listProjects } from './projectService';
 
 export interface FirebaseAsset {
     id: string;
@@ -25,6 +28,25 @@ export interface FirebaseAsset {
 }
 
 const LOCAL_STORAGE_KEY = 'banner_tool_uploaded_assets';
+
+/** Fired after a banner's own (project-wise) asset list changed. */
+const PROJECT_ASSETS_EVENT = 'project-assets-updated';
+
+const notifyProjectAssetsChanged = () => {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(PROJECT_ASSETS_EVENT));
+};
+
+const assetFromDoc = (id: string, data: DocumentData): FirebaseAsset => ({
+    id,
+    name: data.name,
+    downloadUrl: data.downloadUrl,
+    storagePath: data.storagePath,
+    type: data.type,
+    size: data.size,
+    dimensions: data.dimensions,
+    projectId: data.projectId,
+    createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : (data.createdAt || Date.now()),
+});
 
 /**
  * Real-time listener for uploaded assets.
@@ -42,7 +64,9 @@ export function subscribeToAssets(
         const loadLocal = () => {
             try {
                 const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-                const list = stored ? JSON.parse(stored) : [];
+                const all = stored ? JSON.parse(stored) : [];
+                // A banner's panel lists only that banner's uploads.
+                const list = projectId ? all.filter((item: { projectId?: string }) => item.projectId === projectId) : all;
                 callback(
                     list.map((item: any) => ({
                         id: item.id,
@@ -80,26 +104,69 @@ export function subscribeToAssets(
     return onSnapshot(
         q,
         (snapshot) => {
-            const assets: FirebaseAsset[] = snapshot.docs.map((d) => {
-                const data = d.data();
-                return {
-                    id: d.id,
-                    name: data.name,
-                    downloadUrl: data.downloadUrl,
-                    storagePath: data.storagePath,
-                    type: data.type,
-                    size: data.size,
-                    dimensions: data.dimensions,
-                    projectId: data.projectId,
-                    createdAt: data.createdAt?.toMillis ? data.createdAt.toMillis() : (data.createdAt || Date.now()),
-                };
-            });
-            callback(assets);
+            callback(snapshot.docs.map((d) => assetFromDoc(d.id, d.data())));
         },
         (error) => {
             console.error('Firestore assets subscription error:', error);
         }
     );
+}
+
+/**
+ * Every uploaded asset: the general library plus each banner's own folder
+ * (`projects/{id}/assets`), newest first, each tagged with its banner id.
+ * Used by the image library and the dashboard.
+ */
+export function subscribeToAllAssets(callback: (assets: FirebaseAsset[]) => void): () => void {
+    // Local mode keeps every upload in one list, already tagged with projectId.
+    if (!isFirebaseConfigured() || !db) return subscribeToAssets(callback);
+    const firestore = db;
+
+    let general: FirebaseAsset[] = [];
+    let perProject: FirebaseAsset[] = [];
+    let stopped = false;
+    let loadId = 0;
+
+    const emit = () => {
+        if (stopped) return;
+        callback([...general, ...perProject].sort((a, b) => b.createdAt - a.createdAt));
+    };
+
+    const loadProjectAssets = async () => {
+        const current = ++loadId;
+        try {
+            const projects = await listProjects();
+            const lists = await Promise.all(
+                projects.map((p) =>
+                    getDocs(query(collection(firestore, `projects/${p.id}/assets`), orderBy('createdAt', 'desc')))
+                        .then((snap) => snap.docs.map((d) => ({ ...assetFromDoc(d.id, d.data()), projectId: p.id })))
+                        .catch((err) => {
+                            console.warn(`Could not load images of banner ${p.id}:`, err);
+                            return [] as FirebaseAsset[];
+                        }),
+                ),
+            );
+            if (current !== loadId) return;
+            perProject = lists.flat();
+            emit();
+        } catch (err) {
+            console.error('Failed to load banner images:', err);
+        }
+    };
+
+    const unsubscribeGeneral = subscribeToAssets((list) => {
+        general = list;
+        emit();
+    });
+    void loadProjectAssets();
+    const onProjectAssetsChanged = () => void loadProjectAssets();
+    window.addEventListener(PROJECT_ASSETS_EVENT, onProjectAssetsChanged);
+
+    return () => {
+        stopped = true;
+        unsubscribeGeneral();
+        window.removeEventListener(PROJECT_ASSETS_EVENT, onProjectAssetsChanged);
+    };
 }
 
 /**
@@ -150,6 +217,7 @@ export async function uploadAndSaveAsset(
         ...newAsset,
         createdAt: serverTimestamp(),
     });
+    if (projectId) notifyProjectAssetsChanged();
 
     return newAsset;
 }
@@ -180,4 +248,5 @@ export async function deleteAsset(asset: FirebaseAsset): Promise<void> {
         ? doc(db, `projects/${asset.projectId}/assets`, asset.id)
         : doc(db, 'assets', asset.id);
     await deleteDoc(assetRef);
+    if (asset.projectId) notifyProjectAssetsChanged();
 }

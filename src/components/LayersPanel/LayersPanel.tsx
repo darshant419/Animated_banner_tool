@@ -1,16 +1,17 @@
 import React, { useState } from 'react';
 import {
   Eye, EyeOff, Lock, Unlock, Type, Square, Circle,
-  Image as ImageIcon, ScrollText, Shapes, Code2, Minus,
+  Image as ImageIcon, ScrollText, Shapes, Code2, Minus, Slash,
   ArrowUp, ArrowDown, Copy, Trash2, Pencil, Link2,
 } from 'lucide-react';
-import { useDesignStore, type DesignElement } from '../../store/designStore';
+import { useDesignStore, getSelectedIds, type DesignElement } from '../../store/designStore';
 
 const typeIcon = (type: DesignElement['type'], size = 16) => {
   switch (type) {
     case 'text': return <Type size={size} />;
     case 'rect': return <Square size={size} />;
     case 'circle': return <Circle size={size} />;
+    case 'line': return <Slash size={size} />;
     case 'image': return <ImageIcon size={size} />;
     case 'isiScroll': return <ScrollText size={size} />;
     case 'piStrip': return <Minus size={size} />;
@@ -43,7 +44,9 @@ export const LayersPanel: React.FC = () => {
   const {
     elements,
     selectedId,
+    selectedIds,
     selectElement,
+    toggleSelection,
     updateElement,
     duplicateElement,
     removeElement,
@@ -55,20 +58,21 @@ export const LayersPanel: React.FC = () => {
 
   // Display front-most layer first (elements render in order, later = on top).
   const layers = [...elements].reverse();
+  const selection = getSelectedIds({ selectedId, selectedIds });
 
   return (
     <div className="w-72 bg-[#15151c] border-r border-[#2a2a35] flex flex-col h-full z-10">
       <div className="p-4 border-b border-[#232330] bg-[#1a1a21]/50">
         <h2 className="text-sm font-semibold text-gray-100">Layers</h2>
-        <p className="text-xs text-gray-500 mt-1">{elements.length} layer{elements.length === 1 ? '' : 's'} · click to select, use the pencil (or double-click the name) to rename</p>
+        <p className="text-xs text-gray-500 mt-1">{elements.length} layer{elements.length === 1 ? '' : 's'} · click to select (Shift/Ctrl + click for several), use the pencil (or double-click the name) to rename</p>
       </div>
 
       <div className="flex-1 overflow-y-auto p-2">
         {layers.map((el) => (
           <div
             key={el.id}
-            onClick={() => selectElement(el.id)}
-            className={`group flex items-center gap-2 px-2 py-1.5 rounded-lg mb-1 cursor-pointer transition-colors ${selectedId === el.id ? 'bg-red-500/10 ring-1 ring-red-500/30' : ''
+            onClick={(e) => (e.shiftKey || e.ctrlKey || e.metaKey ? toggleSelection(el.id) : selectElement(el.id))}
+            className={`group flex items-center gap-2 px-2 py-1.5 rounded-lg mb-1 cursor-pointer select-none transition-colors ${selection.includes(el.id) ? 'bg-red-500/10 ring-1 ring-red-500/30' : ''
               } ${el.visible === false ? 'opacity-40' : ''}`}
           >
             <span className="text-gray-500 shrink-0">{typeIcon(el.type)}</span>

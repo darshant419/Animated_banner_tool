@@ -109,6 +109,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
     const {
         undo, redo, canUndo, canRedo, artboards, activeArtboardId, setActiveArtboard, addArtboard,
         isPlaying, setIsPlaying, projectId, projectName, setProjectName, isSaving, lastSavedAt,
+        hasUnsavedChanges, saveError,
     } = useDesignStore(useShallow((s) => ({
         undo: s.undo,
         redo: s.redo,
@@ -125,6 +126,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
         setProjectName: s.setProjectName,
         isSaving: s.isSaving,
         lastSavedAt: s.lastSavedAt,
+        hasUnsavedChanges: s.hasUnsavedChanges,
+        saveError: s.saveError,
     })));
 
     const isSm = useMediaQuery(BREAKPOINTS.sm);
@@ -144,9 +147,21 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
     const availablePresets = getArtboardPresets().filter(
         (p) => !artboards.some((a) => a.width === p.width && a.height === p.height),
     );
-    const savedLabel = lastSavedAt
-        ? `Saved ${new Date(lastSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-        : 'Not saved yet';
+    // Auto-save status: every edit is saved to this banner's project shortly after it's made.
+    const savedLabel = isSaving
+        ? 'Saving…'
+        : saveError
+            ? saveError
+            : hasUnsavedChanges
+                ? 'Unsaved changes'
+                : lastSavedAt
+                    ? `All changes saved · ${new Date(lastSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                    : 'Not saved yet';
+    const savedDotClass = saveError
+        ? 'bg-red-500'
+        : isSaving || hasUnsavedChanges || !lastSavedAt
+            ? 'bg-[#f0a050]'
+            : 'bg-[#00d4aa]';
 
     const addSizeMenu = (
         <div className={`${MENU_CLASS} right-0 max-h-[60vh] overflow-y-auto`}>
@@ -201,9 +216,13 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                         title="Rename banner"
                     />
                     {isSm && (
-                        <div className="px-2 flex items-center gap-1 text-[10px] text-[#6d6d80] leading-none">
-                            <span className={`w-1.5 h-1.5 rounded-full ${lastSavedAt ? 'bg-[#00d4aa]' : 'bg-[#f0a050]'}`} />
-                            {isSaving ? 'Saving…' : savedLabel}
+                        <div
+                            className={`px-2 flex items-center gap-1 text-[10px] leading-none whitespace-nowrap ${saveError ? 'text-red-400' : 'text-[#6d6d80]'}`}
+                            title="Changes are saved automatically"
+                            aria-live="polite"
+                        >
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${savedDotClass}`} />
+                            {savedLabel}
                         </div>
                     )}
                 </div>
@@ -213,7 +232,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                     className={`h-8 shrink-0 inline-flex items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold transition ${saveSuccess
                         ? 'bg-[#00d4aa]/15 text-[#00d4aa]'
                         : 'bg-white/[0.06] text-white hover:bg-white/[0.1]'}`}
-                    title="Save project (Ctrl+S)"
+                    title="Auto-save is on — click (or Ctrl+S) to save right now"
                 >
                     {isSaving ? <Loader2 size={13} className="animate-spin" /> : saveSuccess ? <Check size={13} /> : <Save size={13} />}
                     {isSm && <span>{isSaving ? 'Saving' : saveSuccess ? 'Saved' : 'Save'}</span>}

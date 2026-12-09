@@ -7,38 +7,29 @@ import { useDesignStore } from '../store/designStore';
 import { navigate } from '../router/hashRouter';
 
 interface BuilderPageProps {
-    /** Project id when opened as `#/builder/:id` (existing banner). */
+    /** Project id from `#/builder/:id`. Without one the user is sent to name a new banner first. */
     projectId?: string;
-    /** Mode passed as `#/builder?mode=emr` for a brand new banner. */
-    mode?: AppMode;
 }
 
 /**
- * Hosts the editor. Loads an existing banner into the store when the route has
- * an id, otherwise starts from a clean design so `#/builder` always opens a
- * fresh, unsaved banner.
+ * Hosts the editor for one saved banner project. Every banner is created (and
+ * named) before the editor opens, so the editor always has a project to
+ * auto-save into; `#/builder` without an id redirects to the "New banner" step.
  */
-export const BuilderPage: React.FC<BuilderPageProps> = ({ projectId, mode: routeMode }) => {
-    const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(projectId ? 'loading' : 'ready');
-    const [mode, setMode] = useState<AppMode>(routeMode ?? 'animated');
+export const BuilderPage: React.FC<BuilderPageProps> = ({ projectId }) => {
+    const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+    const [mode, setMode] = useState<AppMode>('animated');
 
-    const { loadProjectState, reset } = useDesignStore();
-
-    useEffect(() => {
-        if (projectId) return undefined;
-
-        // Fresh builder: start from a clean design. The initial status is already
-        // ready for this route, so no local state write is needed here.
-        reset();
-        return undefined;
-    }, [projectId, routeMode, reset]);
+    const loadProjectState = useDesignStore((s) => s.loadProjectState);
 
     useEffect(() => {
-        if (!projectId) return;
+        if (!projectId) {
+            navigate('/new');
+            return;
+        }
 
         let cancelled = false;
         const load = async () => {
-            setStatus('loading');
             try {
                 const project = await loadProject(projectId);
                 if (cancelled) return;
@@ -86,13 +77,7 @@ export const BuilderPage: React.FC<BuilderPageProps> = ({ projectId, mode: route
         );
     }
 
-    return (
-        <MainLayout
-            mode={mode}
-            onChangeMode={() => {
-                reset();
-                navigate('/new');
-            }}
-        />
-    );
+    // "Change mode" starts a new banner; the current one is already auto-saved
+    // (pending edits are written when the editor closes).
+    return <MainLayout mode={mode} onChangeMode={() => navigate('/new')} />;
 };

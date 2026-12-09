@@ -1,7 +1,27 @@
 import React, { useRef, useMemo } from 'react';
 import { Group, Rect, Text, Image as KonvaImage } from 'react-konva';
 import Konva from 'konva';
-import useImage from 'use-image';
+
+// Image loader for normal canvas rendering.
+// crossOrigin is NOT set here so that images render correctly from any source.
+function useImageWithCrossOrigin(src: string): [HTMLImageElement | null] {
+  const [img, setImg] = React.useState<HTMLImageElement | null>(null);
+  React.useEffect(() => {
+    if (!src) {
+      setImg(null);
+      return;
+    }
+    const image = new Image();
+    image.src = src;
+    image.onload = () => setImg(image);
+    image.onerror = () => setImg(null);
+    return () => {
+      image.onload = null;
+      image.onerror = null;
+    };
+  }, [src]);
+  return [img];
+}
 
 /** Strips HTML markup to plain text for the Konva preview (which can't render HTML). */
 const stripHtml = (html: string): string =>
@@ -34,7 +54,7 @@ interface ISIScrollProps {
     fill?: string;
     onDragEnd?: (e: Konva.KonvaEventObject<DragEvent>) => void;
     onTransformEnd?: (e: Konva.KonvaEventObject<Event>) => void;
-    onClick?: () => void;
+    onClick?: (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => void;
     onDblClick?: () => void;
     onMouseEnter?: (e: Konva.KonvaEventObject<MouseEvent>) => void;
     onMouseLeave?: (e: Konva.KonvaEventObject<MouseEvent>) => void;
@@ -139,7 +159,7 @@ export const ISIScroll = React.forwardRef<Konva.Group, ISIScrollProps>(function 
     const effectiveX = x + marginLeft;
     const effectiveY = y + marginTop;
 
-    const [logoImg] = useImage(isiLogoSrc || '');
+    const [logoImg] = useImageWithCrossOrigin(isiLogoSrc || '');
 
     // Layout calculations
     const logoHeight = useMemo(() => {

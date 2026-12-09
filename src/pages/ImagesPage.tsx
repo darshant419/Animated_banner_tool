@@ -14,7 +14,7 @@ import {
 import { DashboardShell } from '../components/Shell/DashboardShell';
 import { UploadLoadingOverlay } from '../components/Common/UploadLoadingOverlay';
 import {
-    subscribeToAssets,
+    subscribeToAllAssets,
     uploadAndSaveAsset,
     deleteAsset,
     type FirebaseAsset,
@@ -40,7 +40,7 @@ export const ImagesPage: React.FC = () => {
     const isCloud = isFirebaseConfigured();
 
     useEffect(() => {
-        const unsubscribe = subscribeToAssets(setAssets);
+        const unsubscribe = subscribeToAllAssets(setAssets);
         return () => unsubscribe();
     }, []);
 

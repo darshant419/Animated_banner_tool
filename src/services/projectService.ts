@@ -171,6 +171,8 @@ export async function saveProjectToFirestore(
             const list: FirebaseProject[] = stored ? JSON.parse(stored) : [];
             const index = list.findIndex((p) => p.id === projectId);
             const projectObj: FirebaseProject = {
+                // Merge like Firestore does, so a save without a new thumbnail keeps the old one.
+                ...(index >= 0 ? list[index] : {}),
                 ...payload,
                 updatedAt: now,
                 createdAt: index >= 0 ? list[index].createdAt : now,

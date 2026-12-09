@@ -17,7 +17,28 @@ interface InlineTextEditorProps {
   onCancel: () => void;
 }
 
-const fontSizes = [10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48];
+const MIN_FONT_SIZE = 1;
+const MAX_FONT_SIZE = 400;
+
+const formatFontSize = (px: number) => String(Math.round(px * 10) / 10);
+
+/**
+ * When a style (e.g. font size or color) is applied to a selection, inner
+ * spans that already carry the same property would otherwise win over the new
+ * outer wrapper. Strip those properties from descendants and unwrap spans
+ * that are left with no styling at all.
+ */
+const clearNestedInlineStyle = (root: HTMLElement, style: Partial<CSSStyleDeclaration>) => {
+  const keys = Object.keys(style) as (keyof CSSStyleDeclaration)[];
+  root.querySelectorAll<HTMLElement>('*').forEach((node) => {
+    keys.forEach((key) => {
+      if (node.style[key]) (node.style as unknown as Record<string, string>)[key as string] = '';
+    });
+    if (node.tagName === 'SPAN' && !node.getAttribute('style')?.trim() && node.attributes.length <= 1) {
+      node.replaceWith(...Array.from(node.childNodes));
+    }
+  });
+};
 const lineHeights = [14, 16, 18, 20, 24, 28, 32];
 
 const isSafeLink = (url: string) => /^(https?:|mailto:|tel:|\/|#)/i.test(url.trim());
@@ -43,6 +64,8 @@ const isFormatActive = (
   editor: HTMLElement,
   tagNames: string[],
   property?: 'fontWeight' | 'fontStyle' | 'textDecoration' | 'verticalAlign',
+  /** For verticalAlign: the value that counts as active ('super' or 'sub'). */
+  verticalAlign: 'super' | 'sub' = 'super',
 ) => {
   const findFormat = (node: Node) => {
     let element = getInlineElement(node);
@@ -60,7 +83,7 @@ const isFormatActive = (
     if (property === 'fontWeight') return value === 'bold' || Number.parseInt(value, 10) >= 600;
     if (property === 'fontStyle') return value === 'italic' || value === 'oblique';
     if (property === 'textDecoration') return value.includes('underline');
-    return value === 'super';
+    return value === verticalAlign;
   };
   return isActive(window.getComputedStyle(start)[property]) && isActive(window.getComputedStyle(end)[property]);
 };
@@ -78,6 +101,59 @@ const unwrapTags = (root: Node, tagNames: string[]) => {
   });
 };
 
+/**
+ * Moves the selected content out of the nearest enclosing tag in `tagNames`
+ * (e.g. a <sup>), splitting that tag so text before and after the selection
+ * keeps it. Returns the first/last lifted nodes, or null when the selection
+ * is not inside such a tag.
+ *
+ * Needed for superscript / subscript: a "normal" span inside a <sup> stays
+ * raised, so turning them off has to take the text out of the tag itself.
+ */
+const liftOutOfTag = (range: Range, editor: HTMLElement, tagNames: string[]): { first: Node; last: Node } | null => {
+  let ancestor = getInlineElement(range.commonAncestorContainer);
+  while (ancestor && ancestor !== editor && !tagNames.includes(ancestor.tagName)) ancestor = ancestor.parentElement;
+  if (!ancestor || ancestor === editor || !editor.contains(ancestor)) return null;
+  const parent = ancestor.parentNode;
+  if (!parent) return null;
+
+  // Both ranges are made before either extraction; live ranges stay valid.
+  const before = document.createRange();
+  before.setStart(ancestor, 0);
+  before.setEnd(range.startContainer, range.startOffset);
+  const after = document.createRange();
+  after.setStart(range.endContainer, range.endOffset);
+  after.setEnd(ancestor, ancestor.childNodes.length);
+  const beforeContent = before.extractContents();
+  const afterContent = after.extractContents();
+
+  if (beforeContent.textContent) {
+    const clone = ancestor.cloneNode(false);
+    clone.appendChild(beforeContent);
+    parent.insertBefore(clone, ancestor);
+  }
+  if (afterContent.textContent) {
+    const clone = ancestor.cloneNode(false);
+    clone.appendChild(afterContent);
+    parent.insertBefore(clone, ancestor.nextSibling);
+  }
+
+  const first = ancestor.firstChild;
+  const last = ancestor.lastChild;
+  while (ancestor.firstChild) parent.insertBefore(ancestor.firstChild, ancestor);
+  parent.removeChild(ancestor);
+  return first && last ? { first, last } : null;
+};
+
+const selectNodes = (selection: Selection, first: Node, last: Node): Range => {
+  const range = document.createRange();
+  range.setStartBefore(first);
+  range.setEndAfter(last);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return range;
+};
+
 export function InlineTextEditor({
   element,
   canvasBackground,
@@ -91,10 +167,12 @@ export function InlineTextEditor({
   const editorRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const selectionRef = useRef<Range | null>(null);
-  const [activeFormats, setActiveFormats] = useState({ bold: false, italic: false, underline: false, superscript: false });
+  const [activeFormats, setActiveFormats] = useState({ bold: false, italic: false, underline: false, superscript: false, subscript: false });
   const [textAlign, setTextAlign] = useState<'left' | 'center' | 'right'>(element.textAlign || 'left');
   const [topSpace, setTopSpace] = useState('0');
   const [textColor, setTextColor] = useState(colorToHex(element.fill || '#000000'));
+  const [fontSizeInput, setFontSizeInput] = useState(formatFontSize(element.fontSize || 14));
+  const fontSizeDirtyRef = useRef(false);
   const [toolbarPosition, setToolbarPosition] = useState<{ left: number; top: number } | null>(null);
 
   const saveSelection = () => {
@@ -138,10 +216,13 @@ export function InlineTextEditor({
       bold: isFormatActive(range, editor, ['B', 'STRONG'], 'fontWeight'),
       italic: isFormatActive(range, editor, ['I', 'EM'], 'fontStyle'),
       underline: isFormatActive(range, editor, ['U'], 'textDecoration'),
-      superscript: isFormatActive(range, editor, ['SUP'], 'verticalAlign'),
+      superscript: isFormatActive(range, editor, ['SUP'], 'verticalAlign', 'super'),
+      subscript: isFormatActive(range, editor, ['SUB'], 'verticalAlign', 'sub'),
     });
     const textElement = getInlineElement(range.startContainer) || editor;
     setTextColor(colorToHex(window.getComputedStyle(textElement).color));
+    const computedSize = parseFloat(window.getComputedStyle(textElement).fontSize);
+    if (Number.isFinite(computedSize)) setFontSizeInput(formatFontSize(computedSize));
     const alignment = window.getComputedStyle(textElement).textAlign;
     if (alignment === 'left' || alignment === 'center' || alignment === 'right') {
       setTextAlign(alignment);
@@ -214,13 +295,30 @@ export function InlineTextEditor({
     activeTags: string[],
     property: 'fontWeight' | 'fontStyle' | 'textDecoration' | 'verticalAlign',
     normalStyle: Partial<CSSStyleDeclaration>,
+    verticalAlign: 'super' | 'sub' = 'super',
   ) => {
     if (!restoreSelection()) return;
     const editor = editorRef.current;
     const selection = window.getSelection();
     if (!editor || !selection || selection.rangeCount === 0) return;
-    const range = selection.getRangeAt(0);
-    const active = isFormatActive(range, editor, activeTags, property);
+    let range = selection.getRangeAt(0);
+    const active = isFormatActive(range, editor, activeTags, property, verticalAlign);
+    if (property === 'verticalAlign' && !range.collapsed) {
+      if (active) {
+        // Turning sup/sub off: take the text out of the tag itself.
+        const lifted = liftOutOfTag(range, editor, activeTags);
+        if (lifted) {
+          selectNodes(selection, lifted.first, lifted.last);
+          saveSelection();
+          refreshFormats();
+          return;
+        }
+      } else {
+        // Superscript and subscript replace each other instead of nesting.
+        const lifted = liftOutOfTag(range, editor, verticalAlign === 'sub' ? ['SUP'] : ['SUB']);
+        if (lifted) range = selectNodes(selection, lifted.first, lifted.last);
+      }
+    }
     if (range.collapsed) {
       const wrapper = document.createElement(active ? 'span' : tagName);
       if (active) Object.assign(wrapper.style, normalStyle);
@@ -249,8 +347,12 @@ export function InlineTextEditor({
         range.insertNode(wrapper);
       }
       const selectedRange = document.createRange();
-      selectedRange.setStartBefore(firstNode);
-      selectedRange.setEndAfter(lastNode);
+      // Select inside the new wrapper so the toolbar shows it as active.
+      if (firstNode === lastNode) selectedRange.selectNodeContents(firstNode);
+      else {
+        selectedRange.setStartBefore(firstNode);
+        selectedRange.setEndAfter(lastNode);
+      }
       selection.removeAllRanges();
       selection.addRange(selectedRange);
     }
@@ -274,6 +376,7 @@ export function InlineTextEditor({
       selection.addRange(range);
     } else {
       wrapper.appendChild(range.extractContents());
+      clearNestedInlineStyle(wrapper, style);
       range.insertNode(wrapper);
       const selectedRange = document.createRange();
       selectedRange.selectNodeContents(wrapper);
@@ -285,6 +388,17 @@ export function InlineTextEditor({
 
   const applyFontSize = (size: number) => {
     applyInlineStyle({ fontSize: `${size}px` });
+  };
+
+  /** Applies the typed font size (if it changed) to the saved selection. */
+  const commitFontSizeInput = (raw: string = fontSizeInput) => {
+    if (!fontSizeDirtyRef.current) return;
+    fontSizeDirtyRef.current = false;
+    const size = parseFloat(raw);
+    if (!Number.isFinite(size) || size <= 0) return;
+    const clamped = Math.min(Math.max(size, MIN_FONT_SIZE), MAX_FONT_SIZE);
+    setFontSizeInput(formatFontSize(clamped));
+    applyFontSize(clamped);
   };
 
   const applyLineHeight = (lineHeight: number) => {
@@ -452,8 +566,11 @@ export function InlineTextEditor({
         <button type="button" aria-label="Insert link" title="Insert link" style={buttonStyle()} onMouseDown={handleToolbarMouseDown} onClick={insertLink}>
           <Link2 size={14} />
         </button>
-        <button type="button" aria-label="Superscript" aria-pressed={activeFormats.superscript} title="Superscript" style={buttonStyle(activeFormats.superscript)} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('sup', ['SUP'], 'verticalAlign', { verticalAlign: 'baseline', fontSize: 'inherit' })}>
+        <button type="button" aria-label="Superscript" aria-pressed={activeFormats.superscript} title="Superscript" style={buttonStyle(activeFormats.superscript)} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('sup', ['SUP'], 'verticalAlign', { verticalAlign: 'baseline', fontSize: 'inherit' }, 'super')}>
           x²
+        </button>
+        <button type="button" aria-label="Subscript" aria-pressed={activeFormats.subscript} title="Subscript" style={buttonStyle(activeFormats.subscript)} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('sub', ['SUB'], 'verticalAlign', { verticalAlign: 'baseline', fontSize: 'inherit' }, 'sub')}>
+          x₂
         </button>
         <button type="button" aria-label="Align left" aria-pressed={textAlign === 'left'} title="Align left" style={buttonStyle(textAlign === 'left')} onMouseDown={handleToolbarMouseDown} onClick={() => applyAlignment('left')}>
           <AlignLeft size={14} />
@@ -478,16 +595,41 @@ export function InlineTextEditor({
             }}
           />
         </label>
-        <label>
-          <span className="sr-only">Font size</span>
-          <select aria-label="Font size" defaultValue="" style={controlStyle} onMouseDown={saveSelection} onChange={(event) => {
-            const size = Number(event.target.value);
-            if (size) applyFontSize(size);
-            event.target.value = '';
-          }}>
-            <option value="" disabled>Size</option>
-            {fontSizes.map((size) => <option key={size} value={size}>{size}</option>)}
-          </select>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Font size — type any value or use the arrows">
+          Size
+          <input
+            type="number"
+            aria-label="Font size in pixels"
+            min={MIN_FONT_SIZE}
+            max={MAX_FONT_SIZE}
+            step={0.5}
+            value={fontSizeInput}
+            style={{ ...controlStyle, width: 62 }}
+            onMouseDown={saveSelection}
+            onFocus={saveSelection}
+            onChange={(event) => {
+              setFontSizeInput(event.target.value);
+              fontSizeDirtyRef.current = true;
+              // Typing waits for Enter/blur; spinner arrows and ↑/↓ keys
+              // (no typing inputType) apply straight away.
+              const inputType = (event.nativeEvent as InputEvent).inputType;
+              if (!inputType) {
+                const input = event.currentTarget;
+                commitFontSizeInput(input.value);
+                // Applying focuses the editor; hand focus back so repeated
+                // arrow presses keep stepping the size.
+                input.focus();
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                commitFontSizeInput();
+              }
+            }}
+            onBlur={() => commitFontSizeInput()}
+          />
+          px
         </label>
         <label>
           <span className="sr-only">Line height</span>

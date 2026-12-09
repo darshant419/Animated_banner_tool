@@ -3,10 +3,18 @@ import {
   Play, Pause, Eye, EyeOff, Lock, Unlock, Square, Circle,
   Image as ImageIcon, ScrollText, Shapes, Code2, Repeat, Trash2,
   Sparkles, Plus, Minus, SkipBack, Magnet, Maximize2, Sliders,
-  LogIn, LogOut, Timer, Video, Type, PanelTop, ChevronDown,
+  LogIn, LogOut, Timer, Video, Type, PanelTop, ChevronDown, ChevronRight, Slash,
+  Group as GroupIcon, Ungroup as UngroupIcon,
 } from 'lucide-react';
 import { useMediaQuery, BREAKPOINTS } from '../../hooks/useMediaQuery';
-import { useDesignStore, type DesignElement } from '../../store/designStore';
+import { useDesignStore, getSelectedIds, type DesignElement } from '../../store/designStore';
+import {
+  buildLayerRows,
+  moveLayerRow,
+  rowSpan,
+  shiftElementTiming,
+  type LayerRow,
+} from '../../utils/layerGroups';
 import { seekAllMasters } from '../Canvas/AnimationHelpers';
 import {
   getElementBaseState,
@@ -42,6 +50,7 @@ const layerIcon = (type: DesignElement['type'], size = 13) => {
     case 'text': return <span className="font-bold leading-none" style={{ fontSize: 10, letterSpacing: '-0.02em' }}>Aa</span>;
     case 'rect': return <Square size={size} />;
     case 'circle': return <Circle size={size} />;
+    case 'line': return <Slash size={size} />;
     case 'image': return <ImageIcon size={size} />;
     case 'video': return <Video size={size} />;
     case 'isiScroll': return <ScrollText size={size} />;
@@ -58,10 +67,36 @@ const elementLabel = (el: DesignElement) =>
 const alpha = (hex: string, a: number) =>
   hex + Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, '0');
 
+const GROUP_COLOR = '#a3a3c2';
+/** Indent of a group member's row in the layer list. */
+const GROUP_INDENT = 16;
+
+const GroupNameInput = ({ value, onCommit, onCancel }: { value: string; onCommit: (v: string) => void; onCancel: () => void }) => {
+  const [text, setText] = useState(value);
+  return (
+    <input
+      autoFocus
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => onCommit(text)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') onCommit(text);
+        if (e.key === 'Escape') onCancel();
+      }}
+      className="flex-1 min-w-0 text-[11.5px] rounded px-1 py-0.5 focus:outline-none"
+      style={{ background: '#1a1a26', border: `1px solid ${ACCENT}`, color: '#f0f0f6' }}
+    />
+  );
+};
+
 export const Timeline: React.FC = () => {
   const {
     elements,
     selectedId,
+    selectedIds,
     selectedKeyframe,
     autoKeyframe,
     toggleAutoKeyframe,
@@ -75,6 +110,8 @@ export const Timeline: React.FC = () => {
     setTotalDuration,
     setLoop,
     selectElement,
+    setSelection,
+    toggleSelection,
     selectKeyframe,
     addKeyframe,
     updateKeyframe,
@@ -83,9 +120,61 @@ export const Timeline: React.FC = () => {
     toggleLock,
     removeElement,
     updateElement,
-    moveElement,
+    updateElements,
+    setElementOrder,
+    groupElements,
+    ungroup,
+    renameGroup,
     previewPaused,
   } = useDesignStore();
+
+  // ── Layer groups ──
+  const selection = useMemo(() => getSelectedIds({ selectedId, selectedIds }), [selectedId, selectedIds]);
+  const selectedSet = useMemo(() => new Set(selection), [selection]);
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
+  const rows = useMemo(() => buildLayerRows(elements, collapsedGroups), [elements, collapsedGroups]);
+  const selectedGroupIds = useMemo(
+    () => [...new Set(elements.filter((el) => selectedSet.has(el.id) && el.groupId).map((el) => el.groupId as string))],
+    [elements, selectedSet],
+  );
+  const toggleCollapsed = (groupId: string) =>
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  const groupSelection = () => {
+    if (selection.length === 0) return;
+    groupElements(selection);
+  };
+  const ungroupSelection = () => selectedGroupIds.forEach((id) => ungroup(id));
+  const membersOf = (row: Extract<LayerRow, { kind: 'group' }>) =>
+    row.memberIds.map((id) => elements.find((el) => el.id === id)).filter((el): el is DesignElement => Boolean(el));
+  const selectRow = (row: LayerRow, additive: boolean) => {
+    if (row.kind === 'element') {
+      if (additive) toggleSelection(row.el.id);
+      else selectElement(row.el.id);
+      return;
+    }
+    if (!additive) { setSelection(row.memberIds); return; }
+    const allIn = row.memberIds.every((id) => selectedSet.has(id));
+    setSelection(allIn ? selection.filter((id) => !row.memberIds.includes(id)) : [...selection, ...row.memberIds.filter((id) => !selectedSet.has(id))]);
+  };
+  const toggleGroupVisibility = (row: Extract<LayerRow, { kind: 'group' }>) => {
+    const members = membersOf(row);
+    const show = members.every((el) => el.visible === false);
+    updateElements(Object.fromEntries(members.map((el) => [el.id, { visible: show }])));
+  };
+  const toggleGroupLock = (row: Extract<LayerRow, { kind: 'group' }>) => {
+    const members = membersOf(row);
+    const lock = !members.every((el) => el.locked);
+    updateElements(Object.fromEntries(members.map((el) => [el.id, { locked: lock }])));
+  };
+
+  // Dragging a group's bar shifts every member's timing together.
+  const groupShiftRef = useRef<{ startX: number; base: DesignElement[]; minStart: number; lastDt: number } | null>(null);
 
   const [pps, setPps] = useState(DEFAULT_PPS);
   const [snapToGrid, setSnapToGrid] = useState(true);
@@ -107,6 +196,7 @@ export const Timeline: React.FC = () => {
   const rowDragRef = useRef<{
     id: string;
     fromIndex: number;
+    span: number;
     pointerId: number;
     startY: number;
     side: 'left' | 'right';
@@ -114,7 +204,7 @@ export const Timeline: React.FC = () => {
     captured: boolean;
     overIndex: number;
   } | null>(null);
-  const [rowDragOver, setRowDragOver] = useState<{ id: string; fromIndex: number; overIndex: number; dy: number } | null>(null);
+  const [rowDragOver, setRowDragOver] = useState<{ id: string; fromIndex: number; span: number; overIndex: number; dy: number } | null>(null);
   const leftRowsRef = useRef<HTMLDivElement>(null);
   const rightRowsRef = useRef<HTMLDivElement>(null);
 
@@ -286,7 +376,8 @@ export const Timeline: React.FC = () => {
     updateNeedleDOM(finalT);
     seekAllMasters(finalT);
     setPlayheadTime(finalT);
-    setIsPlaying(true);
+    // Scrubbing only moves the playhead; playback starts from the Play /
+    // Preview buttons (or Space), never from a timeline click.
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -357,7 +448,6 @@ export const Timeline: React.FC = () => {
 
   const endDragKf = () => {
     dragKfRef.current = null;
-    setIsPlaying(true);
   };
 
   const startDragSegment = (
@@ -441,12 +531,18 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
 
   const endDragSegment = () => { dragSegmentRef.current = null; };
 
-  const startRowDrag = (el: DesignElement, fromIndex: number, side: 'left' | 'right') => (e: React.PointerEvent) => {
+  const startRowDrag = (row: LayerRow, fromIndex: number, side: 'left' | 'right') => (e: React.PointerEvent) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault(); e.stopPropagation();
-    selectElement(el.id);
+    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+    // Modifier clicks only toggle the selection (in onClick); no drag.
+    if (additive) return;
+    const ids = row.kind === 'group' ? row.memberIds : [row.el.id];
+    // Keep a selection the row is already part of (e.g. its group).
+    if (!ids.every((id) => selectedSet.has(id))) selectRow(row, false);
     rowDragRef.current = {
-      id: el.id, fromIndex, pointerId: e.pointerId, startY: e.clientY,
+      id: row.kind === 'group' ? row.groupId : row.el.id, fromIndex, span: rowSpan(rows, fromIndex),
+      pointerId: e.pointerId, startY: e.clientY,
       side, thresholdPassed: false, captured: false, overIndex: fromIndex,
     };
   };
@@ -480,20 +576,48 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
       if (!box) return;
       yContent = e.clientY - box.getBoundingClientRect().top;
     }
-    const pointerRow = Math.max(0, Math.min(elements.length - 1, Math.floor(yContent / ROW_H)));
+    const pointerRow = Math.max(0, Math.min(rows.length - 1, Math.floor(yContent / ROW_H)));
     let overIndex = pointerRow;
-    if (pointerRow > d.fromIndex) overIndex = Math.min(elements.length, pointerRow + 1);
+    if (pointerRow > d.fromIndex) overIndex = Math.min(rows.length, pointerRow + 1);
     d.overIndex = overIndex;
-    setRowDragOver({ id: d.id, fromIndex: d.fromIndex, overIndex, dy });
+    setRowDragOver({ id: d.id, fromIndex: d.fromIndex, span: d.span, overIndex, dy });
   };
 
   const endRowDrag = () => {
     const d = rowDragRef.current;
     if (!d) return;
     rowDragRef.current = null;
-    if (d.thresholdPassed && d.overIndex !== d.fromIndex) moveElement(d.id, d.overIndex);
+    if (d.thresholdPassed) {
+      const next = moveLayerRow(elements, rows, d.fromIndex, d.overIndex);
+      if (next) setElementOrder(next);
+    }
     setRowDragOver(null);
   };
+
+  const startGroupShift = (row: Extract<LayerRow, { kind: 'group' }>, minStart: number) => (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault(); e.stopPropagation();
+    setSelection(row.memberIds);
+    groupShiftRef.current = { startX: e.clientX, base: membersOf(row), minStart, lastDt: 0 };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const moveGroupShift = (e: React.PointerEvent) => {
+    const d = groupShiftRef.current;
+    if (!d) return;
+    const raw = (e.clientX - d.startX) / pps;
+    const step = snapToGrid ? (pps >= 120 ? 0.05 : 0.1) : 0.01;
+    const dt = Math.max(-d.minStart, Math.round(raw / step) * step);
+    if (Math.abs(dt - d.lastDt) < 0.001) return;
+    d.lastDt = dt;
+    setIsPlaying(false);
+    const patches: Record<string, Partial<DesignElement>> = {};
+    d.base.forEach((el) => {
+      const patch = shiftElementTiming(el, dt);
+      if (Object.keys(patch).length > 0) patches[el.id] = patch;
+    });
+    updateElements(patches);
+  };
+  const endGroupShift = () => { groupShiftRef.current = null; };
 
   const handleFitZoom = () => {
     if (!scrollContainerRef.current) return;
@@ -540,7 +664,6 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
     const left = seg.start * pps;
     const width = Math.max(seg.kind === 'text' ? 6 : 24, (seg.end - seg.start) * pps);
     const common = {
-      key: seg.id + seg.kind,
       title: `${seg.label} · ${seg.start.toFixed(2)}s → ${seg.end.toFixed(2)}s\nDrag to re-time · Double-click for Animation Studio`,
       onPointerDown: seg.id === 'hide' ? undefined : startDragSegment(el, seg, 'move'),
       onDoubleClick: (e: React.MouseEvent) => {
@@ -554,6 +677,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
     if (seg.kind === 'text') {
       return (
         <div
+          key={seg.id + seg.kind}
           {...common}
           className="absolute cursor-grab active:cursor-grabbing"
           style={{ left, width, bottom: 3, height: 4, borderRadius: 2, background: seg.color, zIndex: 6, boxShadow: `0 0 6px ${alpha(seg.color, 0.4)}` }}
@@ -564,6 +688,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
     if (seg.kind === 'loop' || seg.kind === 'block') {
       return (
         <div
+          key={seg.id + seg.kind}
           {...common}
           className="absolute flex items-center gap-1 px-1.5 cursor-grab active:cursor-grabbing overflow-hidden"
           style={{
@@ -590,6 +715,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
     const isEnter = seg.kind === 'enter';
     return (
       <div
+        key={seg.id + seg.kind}
         {...common}
         className="absolute flex items-center gap-1 cursor-grab active:cursor-grabbing overflow-hidden"
         style={{
@@ -681,6 +807,27 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
 
         <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
           <button
+            onClick={groupSelection}
+            disabled={selection.length === 0}
+            className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] transition disabled:opacity-30"
+            style={iconBtn()}
+            title="Group selected layers (Ctrl+G)"
+            aria-label="Group layers"
+          >
+            <GroupIcon size={12} />{isLgW && ' Group'}
+          </button>
+          <button
+            onClick={ungroupSelection}
+            disabled={selectedGroupIds.length === 0}
+            className="p-1.5 rounded-md transition disabled:opacity-30"
+            style={iconBtn()}
+            title="Ungroup (Ctrl+Shift+G)"
+            aria-label="Ungroup layers"
+          >
+            <UngroupIcon size={13} />
+          </button>
+          <div style={{ width: 1, height: 16, background: '#24243a' }} />
+          <button
             onClick={addKeyframeAtPlayhead}
             disabled={!selectedId}
             className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] transition disabled:opacity-30"
@@ -769,25 +916,113 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
               />
             )}
 
-            {elements.map((el, i) => {
-              const isSelected = selectedId === el.id;
-              const isDragSource = rowDragOver?.id === el.id;
+            {rows.map((row, i) => {
+              const isDragSource = !!rowDragOver && i >= rowDragOver.fromIndex && i < rowDragOver.fromIndex + rowDragOver.span;
+              const dragTransform = isDragSource && rowDragOver ? `translateY(${rowDragOver.dy}px)` : undefined;
+
+              if (row.kind === 'group') {
+                const members = membersOf(row);
+                const groupSelected = row.memberIds.every((id) => selectedSet.has(id));
+                const allHidden = members.every((el) => el.visible === false);
+                const allLocked = members.every((el) => el.locked);
+                return (
+                  <div
+                    key={`group-${row.groupId}`}
+                    data-group-row={row.groupId}
+                    onClick={(e) => selectRow(row, e.shiftKey || e.ctrlKey || e.metaKey)}
+                    onDoubleClick={(e) => { e.stopPropagation(); setRenamingGroup(row.groupId); }}
+                    onPointerDown={startRowDrag(row, i, 'left')}
+                    onPointerMove={moveRowDrag}
+                    onPointerUp={endRowDrag}
+                    onPointerCancel={endRowDrag}
+                    className={`flex items-center gap-1.5 pl-1 pr-2 group select-none ${isDragSource ? 'z-30 cursor-grabbing' : 'cursor-pointer'}`}
+                    style={{
+                      height: ROW_H,
+                      background: groupSelected ? alpha(GROUP_COLOR, 0.14) : isDragSource ? '#1a1a26' : undefined,
+                      opacity: allHidden ? 0.45 : 1,
+                      transform: dragTransform,
+                    }}
+                    title={`${row.name} · ${row.memberIds.length} layer${row.memberIds.length === 1 ? '' : 's'} — double-click to rename`}
+                  >
+                    <button
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => { e.stopPropagation(); toggleCollapsed(row.groupId); }}
+                      className="shrink-0 flex items-center justify-center rounded hover:bg-white/10"
+                      style={{ width: 16, height: 16, color: '#8a8aa0' }}
+                      title={row.collapsed ? 'Expand group' : 'Collapse group'}
+                      aria-label={row.collapsed ? 'Expand group' : 'Collapse group'}
+                      aria-expanded={!row.collapsed}
+                    >
+                      {row.collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                    </button>
+                    <span className="shrink-0 flex items-center justify-center" style={{ width: 16, color: groupSelected ? '#e6e6f2' : '#8a8aa0' }}>
+                      <GroupIcon size={13} />
+                    </span>
+                    {renamingGroup === row.groupId ? (
+                      <GroupNameInput
+                        value={row.name}
+                        onCommit={(v) => { renameGroup(row.groupId, v); setRenamingGroup(null); }}
+                        onCancel={() => setRenamingGroup(null)}
+                      />
+                    ) : (
+                      <span className="text-[11.5px] font-medium truncate flex-1" style={{ color: groupSelected ? '#f0f0f6' : '#c8c8d6' }}>
+                        {row.name}
+                      </span>
+                    )}
+
+                    <button
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => { e.stopPropagation(); ungroup(row.groupId); }}
+                      className="shrink-0 opacity-0 group-hover:opacity-100 transition"
+                      style={{ color: '#8a8aa0' }}
+                      title="Ungroup"
+                    >
+                      <UngroupIcon size={12} />
+                    </button>
+                    <button
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => { e.stopPropagation(); toggleGroupVisibility(row); }}
+                      className={`shrink-0 transition ${allHidden ? '' : 'opacity-0 group-hover:opacity-100'}`}
+                      style={{ color: '#8a8aa0' }}
+                      title={allHidden ? 'Show group' : 'Hide group'}
+                    >
+                      {allHidden ? <EyeOff size={12} /> : <Eye size={12} />}
+                    </button>
+                    <button
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => { e.stopPropagation(); toggleGroupLock(row); }}
+                      className={`shrink-0 transition ${allLocked ? '' : 'opacity-0 group-hover:opacity-100'}`}
+                      style={{ color: '#8a8aa0' }}
+                      title={allLocked ? 'Unlock group' : 'Lock group'}
+                    >
+                      {allLocked ? <Lock size={11} /> : <Unlock size={11} />}
+                    </button>
+                  </div>
+                );
+              }
+
+              const el = row.el;
+              const isSelected = selectedSet.has(el.id);
+              const inSelectedGroup = !!row.groupId && rows.some((r) => r.kind === 'group' && r.groupId === row.groupId && r.memberIds.every((id) => selectedSet.has(id)));
               const hidden = el.visible === false;
               const color = models.get(el.id)?.color || '#8a94a8';
               return (
                 <div
                   key={el.id}
-                  onClick={() => selectElement(el.id)}
-                  onPointerDown={startRowDrag(el, i, 'left')}
+                  onClick={(e) => selectRow(row, e.shiftKey || e.ctrlKey || e.metaKey)}
+                  onPointerDown={startRowDrag(row, i, 'left')}
                   onPointerMove={moveRowDrag}
                   onPointerUp={endRowDrag}
                   onPointerCancel={endRowDrag}
-                  className={`flex items-center gap-2 pl-3 pr-2 group select-none ${isDragSource ? 'z-30 cursor-grabbing' : 'cursor-pointer'}`}
+                  className={`flex items-center gap-2 pr-2 group select-none ${isDragSource ? 'z-30 cursor-grabbing' : 'cursor-pointer'}`}
                   style={{
                     height: ROW_H,
-                    background: isSelected ? alpha(color, 0.12) : isDragSource ? '#1a1a26' : undefined,
+                    paddingLeft: row.groupId ? 12 + GROUP_INDENT : 12,
+                    background: inSelectedGroup
+                      ? alpha(GROUP_COLOR, 0.08)
+                      : isSelected ? alpha(color, 0.12) : isDragSource ? '#1a1a26' : undefined,
                     opacity: hidden ? 0.45 : 1,
-                    transform: isDragSource && rowDragOver ? `translateY(${rowDragOver.dy}px)` : undefined,
+                    transform: dragTransform,
                   }}
                 >
                   <span className="shrink-0 flex items-center justify-center" style={{ width: 16, color: isSelected ? color : '#8a8aa0' }}>
@@ -826,7 +1061,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
               );
             })}
 
-            {elements.length === 0 && (
+            {rows.length === 0 && (
               <div className="p-6 text-[11px] text-center" style={{ color: '#55556a' }}>
                 Add elements to start animating
               </div>
@@ -905,7 +1140,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
               </div>
 
               {/* ── Rows ── */}
-              <div ref={rightRowsRef} className="relative" style={{ height: elements.length * ROW_H }}>
+              <div ref={rightRowsRef} className="relative" style={{ height: rows.length * ROW_H }}>
                 {rowDragOver && (
                   <div
                     className="absolute left-0 right-0 pointer-events-none z-10"
@@ -913,10 +1148,77 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                   />
                 )}
 
-                {elements.map((el, i) => {
+                {rows.map((row, i) => {
+                  const isDragSource = !!rowDragOver && i >= rowDragOver.fromIndex && i < rowDragOver.fromIndex + rowDragOver.span;
+
+                  if (row.kind === 'group') {
+                    // One bar over all members' lifetimes; drag it to shift them together.
+                    const memberModels = row.memberIds.map((id) => models.get(id)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+                    const start = memberModels.length ? Math.min(...memberModels.map((x) => x.lifeStart)) : 0;
+                    const end = memberModels.length ? Math.max(...memberModels.map((x) => x.lifeEnd)) : 0;
+                    const groupSelected = row.memberIds.every((id) => selectedSet.has(id));
+                    const members = membersOf(row);
+                    return (
+                      <div
+                        key={`group-${row.groupId}`}
+                        className={`absolute left-0 right-0 select-none ${isDragSource ? 'z-30 cursor-grabbing' : ''}`}
+                        style={{
+                          top: i * ROW_H,
+                          height: ROW_H,
+                          background: groupSelected ? alpha(GROUP_COLOR, 0.06) : undefined,
+                          transform: isDragSource && rowDragOver ? `translateY(${rowDragOver.dy}px)` : undefined,
+                          opacity: members.every((el) => el.visible === false) ? 0.45 : 1,
+                        }}
+                        onClick={(e) => selectRow(row, e.shiftKey || e.ctrlKey || e.metaKey)}
+                        onPointerDown={startRowDrag(row, i, 'right')}
+                        onPointerMove={moveRowDrag}
+                        onPointerUp={endRowDrag}
+                        onPointerCancel={endRowDrag}
+                      >
+                        <div
+                          data-group-bar={row.groupId}
+                          className="absolute cursor-grab active:cursor-grabbing flex items-center gap-1 px-2 overflow-hidden"
+                          style={{
+                            top: (ROW_H - 14) / 2,
+                            left: start * pps,
+                            width: Math.max(8, (end - start) * pps),
+                            height: 14,
+                            borderRadius: 4,
+                            background: alpha(GROUP_COLOR, groupSelected ? 0.32 : 0.2),
+                            boxShadow: groupSelected ? `inset 0 0 0 1.5px ${alpha(GROUP_COLOR, 0.85)}` : `inset 0 0 0 1px ${alpha(GROUP_COLOR, 0.3)}`,
+                            color: '#e6e6f2',
+                          }}
+                          title={`${row.name} · ${start.toFixed(2)}s → ${end.toFixed(2)}s
+Drag to move every layer in this group in time · Double-click to animate the group`}
+                          onPointerDown={startGroupShift(row, start)}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            setSelection(row.memberIds);
+                            window.dispatchEvent(new CustomEvent('open-animation-studio', { detail: { tab: 'in' } }));
+                          }}
+                          onPointerMove={moveGroupShift}
+                          onPointerUp={endGroupShift}
+                          onPointerCancel={endGroupShift}
+                        >
+                          {(end - start) * pps > 70 && (
+                            <span className="text-[9px] font-semibold truncate pointer-events-none">{row.name}</span>
+                          )}
+                        </div>
+                        {/* Collapsed: a tick per member entrance so the timing stays readable. */}
+                        {row.collapsed && memberModels.map((x, k) => x.enter && (
+                          <div
+                            key={k}
+                            className="absolute pointer-events-none"
+                            style={{ top: (ROW_H - 14) / 2 + 14, left: x.enter.start * pps, width: Math.max(3, (x.enter.end - x.enter.start) * pps), height: 2, borderRadius: 1, background: x.color }}
+                          />
+                        ))}
+                      </div>
+                    );
+                  }
+
+                  const el = row.el;
                   const m = models.get(el.id)!;
-                  const isSelected = selectedId === el.id;
-                  const isDragSource = rowDragOver?.id === el.id;
+                  const isSelected = selectedSet.has(el.id);
                   const manualKfs = el.anim?.keyframes || [];
                   const lifeLeft = m.lifeStart * pps;
                   const lifeWidth = Math.max(8, (m.lifeEnd - m.lifeStart) * pps);
@@ -932,9 +1234,9 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                         transform: isDragSource && rowDragOver ? `translateY(${rowDragOver.dy}px)` : undefined,
                         opacity: el.visible === false ? 0.45 : 1,
                       }}
-                      onClick={() => selectElement(el.id)}
+                      onClick={(e) => selectRow(row, e.shiftKey || e.ctrlKey || e.metaKey)}
                       onDoubleClick={handleAddKeyframe(el, m.keyframeOffset)}
-                      onPointerDown={startRowDrag(el, i, 'right')}
+                      onPointerDown={startRowDrag(row, i, 'right')}
                       onPointerMove={moveRowDrag}
                       onPointerUp={endRowDrag}
                       onPointerCancel={endRowDrag}
@@ -1047,7 +1349,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
               {/* Scrub zone below the rows */}
               <div
                 className="absolute left-0 right-0 bottom-0 cursor-pointer touch-none"
-                style={{ top: RULER_H + elements.length * ROW_H, zIndex: 5 }}
+                style={{ top: RULER_H + rows.length * ROW_H, zIndex: 5 }}
                 onPointerDown={startScrub}
                 onPointerMove={scrubMove}
                 onPointerUp={endScrub}

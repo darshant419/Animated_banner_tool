@@ -13,9 +13,9 @@ import { DashboardShell } from '../components/Shell/DashboardShell';
 import { TemplateThumb } from '../components/Templates/TemplateThumb';
 import { listProjects, type ProjectSummary } from '../services/projectService';
 import { listBannerTemplates, loadBannerTemplate, type BannerTemplateSummary } from '../services/templateService';
-import { subscribeToAssets, type FirebaseAsset } from '../services/assetService';
+import { subscribeToAllAssets, type FirebaseAsset } from '../services/assetService';
 import { BANNER_TEMPLATES } from '../templates/emrTemplates';
-import { useDesignStore } from '../store/designStore';
+import { useTemplateBannerStarter } from '../components/Projects/useTemplateBannerStarter';
 import { navigate } from '../router/hashRouter';
 import { formatRelativeTime } from '../utils/format';
 
@@ -30,7 +30,7 @@ export const DashboardPage: React.FC = () => {
     const [assets, setAssets] = useState<FirebaseAsset[]>([]);
     const [loading, setLoading] = useState(true);
 
-    const { loadTemplateState, loadTemplate } = useDesignStore();
+    const { dialog: newBannerDialog, startFromBuiltIn, startFromSaved } = useTemplateBannerStarter();
 
     useEffect(() => {
         const load = async () => {
@@ -50,7 +50,7 @@ export const DashboardPage: React.FC = () => {
     }, []);
 
     useEffect(() => {
-        const unsubscribe = subscribeToAssets(setAssets);
+        const unsubscribe = subscribeToAllAssets(setAssets);
         return () => unsubscribe();
     }, []);
 
@@ -60,8 +60,7 @@ export const DashboardPage: React.FC = () => {
             alert('Template not found.');
             return;
         }
-        loadTemplateState(template);
-        navigate('/builder');
+        startFromSaved(template);
     };
 
     const stats = [
@@ -153,6 +152,7 @@ export const DashboardPage: React.FC = () => {
                                             thumbnailUrl={project.thumbnailUrl}
                                             animated={project.mode === 'animated'}
                                             maxHeight={54}
+                                            maxWidth={96}
                                         />
                                         <div className="min-w-0 flex-1">
                                             <div className="text-[13px] font-medium text-gray-100 truncate group-hover:text-red-400 transition">
@@ -189,15 +189,7 @@ export const DashboardPage: React.FC = () => {
                                         {BANNER_TEMPLATES.slice(0, 2).map((template) => (
                                             <button
                                                 key={template.id}
-                                                onClick={() => {
-                                                    loadTemplate(
-                                                        template.elements,
-                                                        template.width,
-                                                        template.height,
-                                                        template.totalDuration,
-                                                    );
-                                                    navigate('/builder');
-                                                }}
+                                                onClick={() => startFromBuiltIn(template)}
                                                 className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-[#232330] bg-[#1a1a21] text-left hover:border-red-500/60 transition"
                                             >
                                                 <Play size={12} className="text-red-400 shrink-0" />
@@ -264,6 +256,7 @@ export const DashboardPage: React.FC = () => {
                     </div>
                 </div>
             </div>
+            {newBannerDialog}
         </DashboardShell>
     );
 };

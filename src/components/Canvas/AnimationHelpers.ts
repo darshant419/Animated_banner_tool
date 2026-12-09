@@ -143,15 +143,20 @@ export const buildElementTimeline = (
                 ease,
                 onUpdate: () => {
                     const anyNode = node as any;
-                    if (blurProxy.val > 0) {
-                        if (typeof anyNode.shadowBlur === 'function') {
+                    if (el.type === 'image') {
+                        // Images draw a real blur (see the image sceneFunc in DesignCanvas).
+                        node.setAttr('animBlur', Math.max(0, blurProxy.val));
+                    } else if (typeof anyNode.shadowBlur === 'function') {
+                        if (blurProxy.val > 0) {
+                            // Other shapes fake the blur with a same-colour glow.
                             anyNode.shadowBlur(blurProxy.val);
                             anyNode.shadowColor(anyNode.fill?.() || '#000000');
                             anyNode.shadowOffset({ x: 0, y: 0 });
-                        }
-                    } else {
-                        if (typeof anyNode.shadowBlur === 'function') {
-                            anyNode.shadowBlur(0);
+                        } else {
+                            // Back to the element's own shadow (none if it has none).
+                            anyNode.shadowBlur(el.shadowBlur || 0);
+                            anyNode.shadowColor(el.shadowColor);
+                            anyNode.shadowOffset({ x: el.shadowOffsetX || 0, y: el.shadowOffsetY || 0 });
                         }
                     }
                     node.getLayer()?.batchDraw();

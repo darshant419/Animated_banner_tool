@@ -12,6 +12,8 @@ import {
     buildClickTagPlan,
     buildElementAnimationCss,
     buildIsiBulletCss,
+    buildIsiLineHeightCss,
+    getIsiLineHeight,
     buildIsiScrollEvent,
     getPiStripStyle,
     buildLinkAttributes,
@@ -26,6 +28,9 @@ import {
     buildTextAnimationEvents,
 } from './bannerExport';
 import { TEXT_ANIMATION_BASE_CSS_LINES, buildTextAnimationExport, getTextAnimation } from './textAnimations';
+import { buildWebFontLinkTags } from './webFonts';
+import { getCssBackground } from './shapeFill';
+import { getImageFilterCss } from './imageEffects';
 
 /**
  * Builds the exported HTML5 banner package (index.html + css/styles.css +
@@ -189,6 +194,7 @@ export async function buildBannerPackage({
         '  <meta name="format-detection" content="telephone=no" />',
         '  <title>' + canvasWidth + 'x' + canvasHeight + '</title>',
         '  <meta name="viewport" content="width=device-width, initial-scale=1" />',
+        ...buildWebFontLinkTags(elements).map((line) => '  ' + line),
         '  <link rel="stylesheet" href="css/styles.css" />',
         '  <meta name="ad.size" content="width=' + canvasWidth + ',height=' + canvasHeight + '" />',
         '  <script type="text/javascript">',
@@ -258,13 +264,14 @@ export async function buildBannerPackage({
             const logoWidth = el.isiLogoWidth || 187;
 
             cssLines.push(
-                '#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 200) + 'px; z-index: ' + z + '; background: ' + bgCol + '; color: ' + fontCol + '; font-size: ' + (el.fontSize || 12) + 'px; font-family: ' + (el.isiFontFamily || 'Arial, Helvetica, sans-serif') + '; font-weight: ' + (el.isiFontWeight || 'normal') + '; font-style: ' + (el.isiFontStyle || 'normal') + '; line-height: ' + (el.isiLineHeight || 1.4) + '; letter-spacing: ' + (el.isiLetterSpacing || 0) + 'px; border: ' + (el.isiBorderWidth || 0) + 'px solid ' + (el.isiBorderColor || 'transparent') + '; }',
+                '#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 200) + 'px; z-index: ' + z + '; background: ' + bgCol + '; color: ' + fontCol + '; font-size: ' + (el.fontSize || 12) + 'px; font-family: ' + (el.isiFontFamily || 'Arial, Helvetica, sans-serif') + '; font-weight: ' + (el.isiFontWeight || 'normal') + '; font-style: ' + (el.isiFontStyle || 'normal') + '; line-height: ' + (getIsiLineHeight(el) ?? 1.4) + '; letter-spacing: ' + (el.isiLetterSpacing || 0) + 'px; border: ' + (el.isiBorderWidth || 0) + 'px solid ' + (el.isiBorderColor || 'transparent') + '; }',
                 '#' + id + ' .isi_wrapper { height: ' + bodyHeight + 'px; }',
                 '#' + id + ' .iScrollVerticalScrollbar { background-color: ' + scrollCol + '; border-top: 1px solid ' + scrollCol + '; border-bottom: 1px solid ' + scrollCol + '; right: ' + (el.isiScrollbarMarginRight ?? 3) + 'px !important; width: ' + (el.isiScrollbarWidth ?? 8) + 'px !important; height: ' + (el.isiScrollbarHeight ?? 66) + '% !important; margin-top: ' + (el.isiScrollbarMarginTop ?? 5) + 'px !important; padding: ' + (el.isiScrollbarPadding ?? 0) + 'px !important; }',
                 '#' + id + ' .iScrollIndicator { background: ' + indicatorCol + '; }',
                 '#' + id + ' .isi .isi-logo { width: ' + logoWidth + 'px; }',
                 // Designer-controlled bullet spacing (gap / indent / hanging indent).
                 ...buildIsiBulletCss(id, el),
+                ...buildIsiLineHeightCss(id, el),
             );
 
             // ISI sub-links resolved against the same clickTag variables, so the logo can
@@ -385,10 +392,18 @@ export async function buildBannerPackage({
             );
         } else if ((el as any).type === 'rect') {
             htmlBodyParts.push('          <div id="' + id + '" class="element"></div>');
-            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 200) + 'px; z-index: ' + z + '; background: ' + (el.fill) + '; border-radius: ' + (el.cornerRadius || 0) + 'px; ' + (el.stroke ? 'border: ' + (el.strokeWidth || 1) + 'px solid ' + el.stroke + ';' : '') + ' transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
+            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 200) + 'px; z-index: ' + z + '; background: ' + getCssBackground(el) + '; border-radius: ' + (el.cornerRadius || 0) + 'px; ' + (el.stroke ? 'border: ' + (el.strokeWidth || 1) + 'px solid ' + el.stroke + ';' : '') + ' transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
         } else if ((el as any).type === 'circle') {
             htmlBodyParts.push('          <div id="' + id + '" class="element"></div>');
-            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 100) + 'px; height: ' + (el.width || 100) + 'px; z-index: ' + z + '; background: ' + (el.fill) + '; border-radius: 50%; ' + (el.stroke ? 'border: ' + (el.strokeWidth || 1) + 'px solid ' + el.stroke + ';' : '') + ' transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
+            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 100) + 'px; height: ' + (el.width || 100) + 'px; z-index: ' + z + '; background: ' + getCssBackground(el) + '; border-radius: 50%; ' + (el.stroke ? 'border: ' + (el.strokeWidth || 1) + 'px solid ' + el.stroke + ';' : '') + ' transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
+        } else if (el.type === 'line') {
+            // A horizontal rule the size of the element box; rotation comes from
+            // the shared transform CSS like every other element.
+            const thickness = Math.max(1, el.strokeWidth || 2);
+            const boxHeight = el.height || thickness;
+            htmlBodyParts.push('          <div id="' + id + '" class="element"></div>');
+            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 200) + 'px; height: ' + boxHeight + 'px; z-index: ' + z + '; display: flex; align-items: center; transform-origin: ' + (el.transformOrigin || '50% 50%') + '; }');
+            cssLines.push('#' + id + '::before { content: ""; display: block; width: 100%; border-top: ' + thickness + 'px ' + (el.lineStyle || 'solid') + ' ' + (el.stroke || '#000000') + '; }');
         } else if (el.type === 'text') {
             const textContent = el.richText ? sanitizeRichText(el.richText) : escapeHtml(el.text || '');
             const wordAnim = (el as any).textWordAnimation;
@@ -443,7 +458,8 @@ export async function buildBannerPackage({
             const imgW = Number(el.width) || 300;
             const imgH = Number(el.height) || 200;
             htmlBodyParts.push('          <img id="' + id + '" class="element" src="images/' + imgName + '" style="width: ' + imgW + 'px; height: ' + imgH + 'px;">');
-            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + imgW + 'px; height: ' + imgH + 'px; z-index: ' + z + '; transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
+            const imageFilter = getImageFilterCss(el);
+            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + imgW + 'px; height: ' + imgH + 'px; z-index: ' + z + '; transform-origin: ' + (el.transformOrigin || '50% 50%') + (imageFilter ? '; filter: ' + imageFilter : '') + ' }');
         } else if (el.type === 'video' && el.src) {
             const videoName = 'video-' + el.id + '.mp4';
             images.push({ name: videoName, dataUrl: el.src.startsWith('data:') ? el.src : undefined, remoteUrl: el.src.startsWith('data:') ? undefined : el.src, kind: 'video' });
@@ -503,6 +519,7 @@ export async function buildBannerPackage({
             elX: el.x,
             elY: el.y,
             totalDuration,
+            filterForBlur: el.type === 'image' ? (blur) => getImageFilterCss(el, blur) : undefined,
         });
 
         if (animationCss) {

@@ -7,7 +7,6 @@ import { TemplatesPage } from './pages/TemplatesPage';
 import { ImagesPage } from './pages/ImagesPage';
 import { NewBannerPage } from './pages/NewBannerPage';
 import { BuilderPage } from './pages/BuilderPage';
-import type { AppMode } from './components/ModeSelect/ModeSelect';
 
 /**
  * App routes (hash based so the static build works on any host):
@@ -17,12 +16,12 @@ import type { AppMode } from './components/ModeSelect/ModeSelect';
  *   #/banners/:id      dedicated page for one created banner (live preview)
  *   #/templates        saved + built-in banner templates
  *   #/images           image library
- *   #/new              pick a workflow for a new banner
- *   #/builder          editor (fresh banner)
- *   #/builder/:id      editor with an existing banner loaded
+ *   #/new              pick a workflow + name for a new banner (creates the project)
+ *   #/builder          redirects to #/new (every banner is a named project)
+ *   #/builder/:id      editor for a banner project (auto-saves)
  */
 function App() {
-  const { path, query } = useHashRoute();
+  const { path } = useHashRoute();
 
   const bannerMatch = matchPath(path, '/banners/:id');
   if (bannerMatch) {
@@ -34,8 +33,6 @@ function App() {
     return <BuilderPage key={builderMatch.id} projectId={builderMatch.id} />;
   }
 
-  const queryMode = query.mode === 'emr' || query.mode === 'animated' ? (query.mode as AppMode) : undefined;
-
   switch (path) {
     case '/banners':
       return <BannersPage />;
@@ -46,7 +43,7 @@ function App() {
     case '/new':
       return <NewBannerPage />;
     case '/builder':
-      return <BuilderPage mode={queryMode} />;
+      return <BuilderPage />;
     default:
       return <DashboardPage />;
   }

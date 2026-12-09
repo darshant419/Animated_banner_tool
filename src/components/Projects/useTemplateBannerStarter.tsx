@@ -1,0 +1,66 @@
+import { useState } from 'react';
+import type { AppMode } from '../ModeSelect/ModeSelect';
+import { NewBannerNameDialog } from './NewBannerNameDialog';
+import { useDesignStore } from '../../store/designStore';
+import { createBannerProject } from '../../services/bannerProjects';
+import type { BannerTemplateDoc } from '../../services/templateService';
+import type { BannerTemplate } from '../../templates/emrTemplates';
+import { navigate } from '../../router/hashRouter';
+
+interface PendingStart {
+    key: string;
+    mode: AppMode;
+    templateName: string;
+    /** Puts the template's design into the editor store. */
+    prepare: () => void;
+}
+
+/**
+ * "Use template" flow shared by the dashboard and the templates page: asks for
+ * the banner name, creates the project from the template, then opens it in the
+ * editor (where it auto-saves).
+ */
+export const useTemplateBannerStarter = () => {
+    const [pending, setPending] = useState<PendingStart | null>(null);
+
+    const startFromBuiltIn = (template: BannerTemplate) =>
+        setPending({
+            key: `builtin-${template.id}`,
+            mode: template.mode,
+            templateName: template.name,
+            prepare: () => {
+                const store = useDesignStore.getState();
+                store.reset();
+                store.loadTemplate(template.elements, template.width, template.height, template.totalDuration);
+                useDesignStore.getState().clearHistory();
+            },
+        });
+
+    const startFromSaved = (template: BannerTemplateDoc) =>
+        setPending({
+            key: `saved-${template.id}`,
+            mode: template.mode,
+            templateName: template.name,
+            prepare: () => {
+                useDesignStore.getState().reset();
+                useDesignStore.getState().loadTemplateState(template);
+            },
+        });
+
+    const dialog = pending ? (
+        <NewBannerNameDialog
+            key={pending.key}
+            mode={pending.mode}
+            defaultName={pending.templateName}
+            subtitle={`From template: ${pending.templateName}`}
+            onClose={() => setPending(null)}
+            onCreate={async (name) => {
+                pending.prepare();
+                const id = await createBannerProject(pending.mode, name);
+                navigate(`/builder/${id}`);
+            }}
+        />
+    ) : null;
+
+    return { dialog, startFromBuiltIn, startFromSaved };
+};

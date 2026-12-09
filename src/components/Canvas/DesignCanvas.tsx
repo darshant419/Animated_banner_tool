@@ -1,12 +1,13 @@
 import React, { useRef, useEffect, useState, useCallback, useLayoutEffect, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Stage, Layer, Rect, Circle, Line, Text, Transformer, Image as KonvaImage, Path, Group,
+  Stage, Layer, Rect, Circle, Line, Text, Transformer, Image as KonvaImage, Path, Group, Shape,
 } from 'react-konva';
-import { useDesignStore, type Artboard, type DesignElement } from '../../store/designStore';
-import { LayoutGrid, Square, Link2 } from 'lucide-react';
+import { useDesignStore, getSelectedIds, type Artboard, type DesignElement } from '../../store/designStore';
+import { LayoutGrid, Square, Link2, ZoomIn, ZoomOut } from 'lucide-react';
 import Konva from 'konva';
-import useImage from 'use-image';
+import { toCanvas as htmlToCanvas } from 'html-to-image';
+
 import { ISIScroll } from './ISIScroll';
 import { ISIOverlay } from './ISIOverlay';
 import { InlineTextEditor } from './InlineTextEditor';
@@ -18,18 +19,138 @@ import { buildClickTagPlanForElements, linkKey } from '../../utils/bannerExport'
 import { sanitizeRichText } from '../../utils/richText';
 import { getTextAnimation } from '../../utils/textAnimations';
 import { TextAnimationLayer, type TextAnimationSeeker } from './TextAnimationLayer';
+import { getKonvaFillProps, getLineDash } from '../../utils/shapeFill';
+import { IsiRichTextEditor } from '../Common/IsiRichTextEditor';
+import { getImageBlur, isAspectRatioLocked } from '../../utils/imageEffects';
+import { SceneCanvas } from 'konva/lib/Canvas';
+import { getGroupMemberIds } from '../../utils/layerGroups';
+
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 3;
+const ZOOM_STEP = 0.05;
+
+// Image loader for normal canvas rendering.
+// crossOrigin is NOT set here so that images from any source render correctly.
+// During PNG export, images are reloaded with crossOrigin (see
+// reloadImagesForExportPromise) so toDataURL() doesn't hit a tainted canvas.
+function useImageWithCrossOrigin(src: string): [HTMLImageElement | undefined] {
+  // Remember which src the loaded image belongs to, so a stale image is never
+  // shown after `src` changes (and no synchronous setState runs in the effect).
+  const [loaded, setLoaded] = useState<{ src: string; img: HTMLImageElement } | null>(null);
+  useEffect(() => {
+    if (!src) return;
+    const image = new Image();
+    image.onload = () => setLoaded({ src, img: image });
+    image.onerror = () => setLoaded(null);
+    image.src = src;
+    return () => {
+      image.onload = null;
+      image.onerror = null;
+    };
+  }, [src]);
+  return [loaded && loaded.src === src ? loaded.img : undefined];
+}
+
+const konvaImageSceneFunc = (Konva.Image.prototype as unknown as { _sceneFunc: (c: Konva.Context) => void })._sceneFunc;
+const nativeContext = (ctx: Konva.Context) => (ctx as unknown as { _context?: CanvasRenderingContext2D })._context;
+const TRANSPARENT = 'rgba(0, 0, 0, 0)';
+/** Reused scratch canvas for drawImageAsOneLayer (drawing is synchronous). */
+let imageScratch: SceneCanvas | null = null;
+
+const hasVisibleShadow = (c: CanvasRenderingContext2D) =>
+  c.shadowColor !== TRANSPARENT && (c.shadowBlur > 0 || c.shadowOffsetX !== 0 || c.shadowOffsetY !== 0);
+
+/**
+ * Draws image + shadow at full strength on a scratch canvas, then puts the
+ * result down once at the element's opacity. That is how the browser renders
+ * the exported `<img>` (opacity fades the image and its drop shadow as one
+ * layer). Drawing directly would fade the shadow and the image separately, so
+ * the shadow would show through a semi-transparent image and look darker.
+ */
+const drawImageAsOneLayer = (shape: Konva.Shape, native: CanvasRenderingContext2D, filter: string) => {
+  const { width, height } = native.canvas;
+  if (!imageScratch) imageScratch = new SceneCanvas({ width, height, pixelRatio: 1 });
+  else if (imageScratch.width !== width || imageScratch.height !== height) imageScratch.setSize(width, height);
+  const scratchCtx = imageScratch.getContext();
+  const s = nativeContext(scratchCtx)!;
+  s.setTransform(1, 0, 0, 1, 0, 0);
+  s.clearRect(0, 0, width, height);
+  s.save();
+  s.setTransform(native.getTransform());
+  s.globalAlpha = 1;
+  s.filter = filter;
+  s.shadowColor = native.shadowColor;
+  s.shadowBlur = native.shadowBlur;
+  s.shadowOffsetX = native.shadowOffsetX;
+  s.shadowOffsetY = native.shadowOffsetY;
+  s.imageSmoothingEnabled = native.imageSmoothingEnabled;
+  konvaImageSceneFunc.call(shape, scratchCtx);
+  s.restore();
+
+  native.save();
+  native.setTransform(1, 0, 0, 1, 0, 0);
+  native.filter = 'none';
+  native.shadowColor = TRANSPARENT;
+  native.drawImage(imageScratch._canvas, 0, 0);
+  native.restore();
+};
+
+/**
+ * Draws a Konva image with its blur: the image's own blur ("imageBlur" attr)
+ * plus any animated blur ("animBlur", set by the keyframe timeline). Uses the
+ * canvas `filter`, the same blur() the exported CSS uses, so both match; any
+ * drop shadow is then cast from the blurred image, like CSS
+ * `filter: blur() drop-shadow()`.
+ */
+const drawBlurredImage = (ctx: Konva.Context, shape: Konva.Shape) => {
+  const native = nativeContext(ctx);
+  if (!native) {
+    konvaImageSceneFunc.call(shape, ctx);
+    return;
+  }
+  const blur = (Number(shape.getAttr('imageBlur')) || 0) + (Number(shape.getAttr('animBlur')) || 0);
+  let filter = 'none';
+  if (blur > 0 && 'filter' in native) {
+    // Canvas filters ignore the transform, so scale the radius with the zoom /
+    // export pixel ratio (Konva does the same for shadowBlur).
+    const scale = shape.getAbsoluteScale();
+    filter = `blur(${blur * ctx.canvas.getPixelRatio() * Math.min(Math.abs(scale.x), Math.abs(scale.y))}px)`;
+  }
+
+  if (native.globalAlpha < 1 && hasVisibleShadow(native)) {
+    drawImageAsOneLayer(shape, native, filter);
+    return;
+  }
+  if (filter === 'none') {
+    konvaImageSceneFunc.call(shape, ctx);
+    return;
+  }
+  const previous = native.filter;
+  native.filter = filter;
+  try {
+    konvaImageSceneFunc.call(shape, ctx);
+  } finally {
+    native.filter = previous;
+  }
+};
 
 const URLImage = React.forwardRef<Konva.Image, any>(function URLImage({ image, ...props }, ref) {
-  const [img] = useImage(image.src);
-  return <KonvaImage ref={ref} image={img} {...props} />;
+  const [img] = useImageWithCrossOrigin(image.src);
+  return <KonvaImage ref={ref} image={img} imageBlur={getImageBlur(image)} sceneFunc={drawBlurredImage} {...props} />;
 });
 
 const BackgroundImage = ({ src, width, height }: { src: string, width: number, height: number }) => {
-  const [img] = useImage(src);
+  const [img] = useImageWithCrossOrigin(src);
   return <KonvaImage image={img} width={width} height={height} />;
 };
 
 const GUIDELINE_OFFSET = 5;
+
+/** Shift / Ctrl / Cmd + click adds to (or removes from) the selection. */
+const isAdditiveClick = (evt?: MouseEvent | TouchEvent | null) =>
+  Boolean(evt && 'shiftKey' in evt && (evt.shiftKey || evt.ctrlKey || evt.metaKey));
+
+export type AlignMode = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom' | 'distribute-h' | 'distribute-v';
 
 /** Whether one of the element's hand-set keyframes sits under the playhead (their times count from the end of the entrance). */
 const hasKeyframeAt = (el: DesignElement | undefined, playheadTime: number) => {
@@ -49,23 +170,173 @@ const keyframeTarget = (
   autoKeyframe: boolean,
 ) => (!autoKeyframe && selected && selected.elementId === elementId ? selected.keyframeId : undefined);
 
-const exportStageAtDesignSize = (
+/** The HTML <img> elements currently drawn by the stage's Konva.Image nodes. */
+const getStageImageNodes = (stage: Konva.Stage) => {
+  const nodes: Array<{ node: Konva.Image; img: HTMLImageElement }> = [];
+  stage.find('Image').forEach((node) => {
+    if (!(node instanceof Konva.Image)) return;
+    const img = node.image();
+    if (img instanceof HTMLImageElement) nodes.push({ node, img });
+  });
+  return nodes;
+};
+
+// Wait until every image drawn by the stage has finished loading (or failed),
+// with a safety timeout so an export can never hang forever.
+const waitForStageImages = (stage: Konva.Stage, timeoutMs = 10000): Promise<void> => {
+  const pending = getStageImageNodes(stage)
+    .map(({ img }) => img)
+    .filter((img) => !img.complete);
+  if (pending.length === 0) return Promise.resolve();
+
+  const loads = pending.map(
+    (img) =>
+      new Promise<void>((resolve) => {
+        img.addEventListener('load', () => resolve(), { once: true });
+        img.addEventListener('error', () => resolve(), { once: true });
+      }),
+  );
+  const timeout = new Promise<void>((resolve) => setTimeout(resolve, timeoutMs));
+  return Promise.race([Promise.all(loads).then(() => undefined), timeout]);
+};
+
+// Reloads external images with crossOrigin="anonymous" so toDataURL() won't
+// taint the canvas. Images whose server doesn't allow CORS keep their original
+// image (the export then fails with a clear message instead of hanging).
+const reloadImagesForExportPromise = (stage: Konva.Stage): Promise<void> => {
+  const targets = getStageImageNodes(stage).filter(({ img }) => {
+    const src = img.src;
+    return src && !src.startsWith('data:') && !src.startsWith('blob:') && img.crossOrigin !== 'anonymous';
+  });
+  if (targets.length === 0) return Promise.resolve();
+
+  return Promise.all(
+    targets.map(
+      ({ node, img }) =>
+        new Promise<void>((resolve) => {
+          const cleanImg = new Image();
+          cleanImg.crossOrigin = 'anonymous';
+          cleanImg.onload = () => {
+            node.image(cleanImg);
+            resolve();
+          };
+          cleanImg.onerror = () => resolve();
+          cleanImg.src = img.src;
+        }),
+    ),
+  ).then(() => undefined);
+};
+
+/** True when drawing this image would taint the canvas (external, no CORS). */
+const isTaintingImage = (img: HTMLImageElement) => {
+  const src = img.src;
+  if (!src || src.startsWith('data:') || src.startsWith('blob:')) return false;
+  try {
+    if (new URL(src, window.location.href).origin === window.location.origin) return false;
+  } catch {
+    return false;
+  }
+  return img.crossOrigin !== 'anonymous';
+};
+
+export interface StageExportResult {
+  dataURL: string;
+  /** Images left out because their server doesn't allow cross-origin use. */
+  skippedImages: number;
+}
+
+/**
+ * Renders the stage at the banner's design size (ignoring canvas zoom) and
+ * returns a PNG data URL. Images are made CORS-safe and fully loaded first.
+ * If some external images still can't be used (their server sends no CORS
+ * headers), the PNG is exported without them instead of failing outright.
+ */
+const exportStageAtDesignSize = async (
   stage: Konva.Stage,
   width: number,
   height: number,
   pixelRatio: number,
-) => {
+): Promise<StageExportResult> => {
+  await reloadImagesForExportPromise(stage);
+  await waitForStageImages(stage);
   const originalSize = stage.size();
   const originalScale = stage.scale();
+  const hidden: Konva.Image[] = [];
   try {
     stage.scale({ x: 1, y: 1 });
     stage.size({ width, height });
     stage.draw();
-    return stage.toDataURL({ pixelRatio });
+    try {
+      return { dataURL: stage.toDataURL({ pixelRatio }), skippedImages: 0 };
+    } catch (err) {
+      // Tainted canvas: hide the offending images and try once more.
+      getStageImageNodes(stage).forEach(({ node, img }) => {
+        if (isTaintingImage(img) && node.visible()) {
+          node.visible(false);
+          hidden.push(node);
+        }
+      });
+      if (hidden.length === 0) throw err;
+      stage.draw();
+      return { dataURL: stage.toDataURL({ pixelRatio }), skippedImages: hidden.length };
+    }
   } finally {
+    hidden.forEach((node) => node.visible(true));
     stage.size(originalSize);
     stage.scale(originalScale);
     stage.draw();
+  }
+};
+
+const TRANSPARENT_PIXEL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+/**
+ * The ISI tray, rich text and animated text are HTML layers drawn on top of
+ * the Konva stage, so stage.toDataURL() alone leaves them out. This rasterises
+ * the board's HTML overlay at design size and paints it over the stage image.
+ * Returns the stage image unchanged (overlayFailed: true) if capture fails.
+ */
+const compositeHtmlOverlay = async (
+  stageDataURL: string,
+  overlay: HTMLElement | null,
+  width: number,
+  height: number,
+  pixelRatio: number,
+): Promise<{ dataURL: string; overlayFailed: boolean }> => {
+  if (!overlay || overlay.childElementCount === 0) return { dataURL: stageDataURL, overlayFailed: false };
+  try {
+    const [base, layer] = await Promise.all([
+      new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = stageDataURL;
+      }),
+      htmlToCanvas(overlay, {
+        width,
+        height,
+        pixelRatio,
+        // The live overlay is scaled by the canvas zoom; capture it at 1:1.
+        style: { transform: 'none' },
+        // Skip editor-only helpers (e.g. click-tag area outlines).
+        filter: (node) => !(node instanceof HTMLElement && node.hasAttribute('data-export-ignore')),
+        // An image that can't be fetched (no CORS) is left blank instead of
+        // failing the whole capture.
+        imagePlaceholder: TRANSPARENT_PIXEL,
+      }),
+    ]);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * pixelRatio);
+    canvas.height = Math.round(height * pixelRatio);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('2D canvas not available');
+    ctx.drawImage(base, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(layer, 0, 0, canvas.width, canvas.height);
+    return { dataURL: canvas.toDataURL('image/png'), overlayFailed: false };
+  } catch (err) {
+    console.warn('Could not capture HTML overlay (ISI / rich text) for PNG export:', err);
+    return { dataURL: stageDataURL, overlayFailed: true };
   }
 };
 
@@ -76,7 +347,10 @@ interface ShapeProps {
   editingTextId?: string;
   isPlaying: boolean;
   registerNode: (id: string, node: Konva.Node | null) => void;
-  onSelect: (id: string) => void;
+  /** `additive` = Shift / Ctrl / Cmd held: toggle the element in the selection. */
+  onSelect: (id: string, additive: boolean) => void;
+  /** Pointer down on the element (before any drag): selects its whole group. */
+  onPress: (id: string, additive: boolean) => void;
   onDragMove: (e: Konva.KonvaEventObject<DragEvent>) => void;
   onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => void;
   onTransformEnd: (e: any) => void;
@@ -91,6 +365,7 @@ const ElementShape = memo(function ElementShape({
   isPlaying,
   registerNode,
   onSelect,
+  onPress,
   onDragMove,
   onDragEnd,
   onTransformEnd,
@@ -122,8 +397,10 @@ const ElementShape = memo(function ElementShape({
     // Perf: skip perfect-pixel redraws so dragging stays smooth (esp. with shadows)
     perfectDrawEnabled: false,
     shadowForStrokeEnabled: false,
-    onClick: () => onSelect(el.id),
-    onTap: () => onSelect(el.id),
+    onClick: (e: Konva.KonvaEventObject<MouseEvent>) => onSelect(el.id, isAdditiveClick(e.evt)),
+    onTap: () => onSelect(el.id, false),
+    onMouseDown: (e: Konva.KonvaEventObject<MouseEvent>) => onPress(el.id, isAdditiveClick(e.evt)),
+    onTouchStart: () => onPress(el.id, false),
     onDragMove,
     onDragEnd,
     onTransformEnd,
@@ -135,9 +412,49 @@ const ElementShape = memo(function ElementShape({
 
   switch (el.type) {
     case 'rect':
-      return <Rect ref={ref as any} {...commonProps} />;
-    case 'circle':
-      return <Circle ref={ref as any} {...commonProps} radius={(el.width || 100) / 2} />;
+      return (
+        <Rect
+          ref={ref as any}
+          {...commonProps}
+          {...getKonvaFillProps(el, commonProps.width, commonProps.height)}
+        />
+      );
+    case 'circle': {
+      const diameter = el.width || 100;
+      return (
+        <Circle
+          ref={ref as any}
+          {...commonProps}
+          radius={diameter / 2}
+          {...getKonvaFillProps(el, diameter, diameter, true)}
+        />
+      );
+    }
+    case 'line': {
+      // Drawn with a custom Shape (not Konva.Line) so width()/height() stay the
+      // element box: Konva.Line reports a 0 height, which breaks resizing.
+      const thickness = Math.max(1, el.strokeWidth || 2);
+      return (
+        <Shape
+          ref={ref as any}
+          {...commonProps}
+          fill={undefined}
+          stroke={el.stroke || '#000000'}
+          strokeWidth={thickness}
+          dash={getLineDash(el.lineStyle, thickness)}
+          lineCap={el.lineStyle === 'dotted' ? 'round' : 'butt'}
+          hitStrokeWidth={Math.max(12, thickness)}
+          sceneFunc={(ctx, shape) => {
+            const w = shape.width();
+            const midY = shape.height() / 2;
+            ctx.beginPath();
+            ctx.moveTo(0, midY);
+            ctx.lineTo(w, midY);
+            ctx.strokeShape(shape);
+          }}
+        />
+      );
+    }
     case 'image':
       return <URLImage ref={ref as any} image={el} {...commonProps} />;
     case 'text': {
@@ -199,7 +516,7 @@ const ElementShape = memo(function ElementShape({
           isiFontFamily={el.isiFontFamily}
           isiFontWeight={el.isiFontWeight}
           isiFontStyle={el.isiFontStyle}
-          onClick={() => onSelect(el.id)}
+          onClick={(e) => onSelect(el.id, isAdditiveClick(e.evt))}
           onDblClick={() => onEditISI(el.id)}
           onDragEnd={onDragEnd}
           onTransformEnd={onTransformEnd}
@@ -271,10 +588,14 @@ interface BoardStageProps {
 const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, registerStage }) => {
   const {
     selectedId,
+    selectedIds,
     selectedKeyframe,
     autoKeyframe,
     updateElement,
+    updateElements,
     selectElement,
+    setSelection,
+    toggleSelection,
     selectKeyframe,
     recordCanvasKeyframe,
     totalDuration,
@@ -297,6 +618,69 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
   const [editingISI, setEditingISI] = useState<{ id: string; header: string; html: string } | null>(null);
 
   const elements = board.elements;
+
+  // Every selected element (one, or several with Shift-click / box select).
+  const selection = useMemo(() => getSelectedIds({ selectedId, selectedIds }), [selectedId, selectedIds]);
+  const isMulti = selection.length >= 2;
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+
+  // Layer groups: pressing a grouped element selects the whole group (so a
+  // drag moves all of it); clicking again inside a selected group picks the
+  // single element. `pressedGroupRef` marks the press that just selected a
+  // group, so its click does not immediately drill in.
+  const pressedGroupRef = useRef<string | null>(null);
+  const selectableGroupMembers = useCallback((id: string) => {
+    const list = useDesignStore.getState().elements;
+    const el = list.find((item) => item.id === id);
+    if (!el?.groupId) return [];
+    return getGroupMemberIds(list, el.groupId).filter((memberId) => {
+      const member = list.find((item) => item.id === memberId);
+      return memberId === id || (member && member.visible !== false && !member.locked);
+    });
+  }, []);
+
+  const handleElementPress = useCallback((id: string, additive: boolean) => {
+    pressedGroupRef.current = null;
+    if (additive) return;
+    const members = selectableGroupMembers(id);
+    if (members.length < 2) return;
+    const current = selectionRef.current;
+    // Already selected (the group, or this element): keep it so the drag moves it.
+    if (current.includes(id)) return;
+    // Drilled into a sibling: the click selects this one instead.
+    if (current.length === 1 && members.includes(current[0])) return;
+    setSelection(members);
+    pressedGroupRef.current = id;
+  }, [selectableGroupMembers, setSelection]);
+
+  const handleElementSelect = useCallback((id: string, additive: boolean) => {
+    if (pressedGroupRef.current === id) {
+      pressedGroupRef.current = null;
+      return;
+    }
+    const members = selectableGroupMembers(id);
+    if (members.length < 2) {
+      if (additive) toggleSelection(id);
+      else selectElement(id);
+      return;
+    }
+    const current = selectionRef.current;
+    if (additive) {
+      const allIn = members.every((m) => current.includes(m));
+      setSelection(allIn ? current.filter((m) => !members.includes(m)) : [...current, ...members.filter((m) => !current.includes(m))]);
+      return;
+    }
+    const groupSelected = members.every((m) => current.includes(m));
+    const drilledIn = current.length === 1 && members.includes(current[0]);
+    if (groupSelected || drilledIn) selectElement(id);
+    else setSelection(members);
+  }, [selectableGroupMembers, selectElement, setSelection, toggleSelection]);
+
+  // Box (marquee) selection, in banner coordinates.
+  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  // Base positions of a multi-selection when a group drag starts.
+  const groupDragRef = useRef<Map<string, { nodeX: number; nodeY: number }> | null>(null);
 
   // Click-tag areas of this board, resolved with the exporter's own rules so the
   // canvas shows exactly which regions of the banner are clickable. A docked
@@ -495,6 +879,13 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
   const handleDragMove = useCallback((e: Konva.KonvaEventObject<DragEvent>) => {
     const stage = e.target.getStage();
     if (!stage) return;
+    // Group drag: the Transformer moves every selected node together. Skip
+    // snapping (it would only nudge the grabbed node) and keep overlays glued.
+    if (groupDragRef.current) {
+      setGuides([]);
+      syncRichTextOverlays();
+      return;
+    }
     const lineGuideStops = getLineGuideStops(e.target.id());
     const itemBounds = getObjectSnappingEdges(e.target);
     const resultGuides: { x?: number, y?: number }[] = [];
@@ -517,10 +908,44 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     });
     setGuides(resultGuides);
     syncRichTextOverlay(e.target.id());
-  }, [getLineGuideStops, syncRichTextOverlay]);
+  }, [getLineGuideStops, syncRichTextOverlay, syncRichTextOverlays]);
+
+  // Group drag start (fires for the grabbed node and each node the
+  // Transformer drags along): remember where every selected node started.
+  const handleStageDragStart = useCallback((e: Konva.KonvaEventObject<DragEvent>) => {
+    if (selectionRef.current.length < 2 || groupDragRef.current) return;
+    // Dragging an element outside the selection is an ordinary single drag.
+    if (!selectionRef.current.includes(e.target.id())) return;
+    const start = new Map<string, { nodeX: number; nodeY: number }>();
+    selectionRef.current.forEach((id) => {
+      const node = nodeRefs.current.get(id);
+      if (node) start.set(id, { nodeX: node.x(), nodeY: node.y() });
+    });
+    groupDragRef.current = start;
+  }, []);
 
   const handleDragEnd = useCallback((e: Konva.KonvaEventObject<DragEvent>) => {
     setGuides([]);
+    // Group drag: commit every selected element's move as one undo step, the
+    // first time any of the dragged nodes reports dragend.
+    if (groupDragRef.current) {
+      const start = groupDragRef.current;
+      groupDragRef.current = null;
+      const current = useDesignStore.getState().elements;
+      const patches: Record<string, Partial<DesignElement>> = {};
+      start.forEach((pos, id) => {
+        const node = nodeRefs.current.get(id);
+        const el = current.find((item) => item.id === id);
+        if (!node || !el) return;
+        const dx = node.x() - pos.nodeX;
+        const dy = node.y() - pos.nodeY;
+        if (dx || dy) patches[id] = { x: (el.x || 0) + dx, y: (el.y || 0) + dy };
+      });
+      updateElements(patches);
+      return;
+    }
+    // Remaining dragend events of an already-committed group drag.
+    if (selectionRef.current.length >= 2 && selectionRef.current.includes(e.target.id())) return;
     const id = e.target.id();
     const el = elements.find((item) => item.id === id);
     const targetKf = keyframeTarget(id, selectedKeyframe, autoKeyframe);
@@ -542,7 +967,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     } else {
       updateElement(id, { x: e.target.x(), y: e.target.y() });
     }
-  }, [elements, selectedKeyframe, autoKeyframe, playheadTime, recordCanvasKeyframe, updateElement]);
+  }, [elements, selectedKeyframe, autoKeyframe, playheadTime, recordCanvasKeyframe, updateElement, updateElements]);
 
   const handleTransformEnd = useCallback((e: any) => {
     const node = e.target;
@@ -686,15 +1111,14 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       trRef.current.getLayer()?.batchDraw();
       return;
     }
-    const node = trRef.current.getStage()?.findOne('#' + selectedId);
-    if (selectedId && node) {
-      trRef.current.nodes([node]);
-      trRef.current.getLayer()?.batchDraw();
-    } else {
-      trRef.current.nodes([]);
-      trRef.current.getLayer()?.batchDraw();
-    }
-  }, [selectedId, elements, isActive]);
+    // A multi-selection skips locked elements (they must not move with the group).
+    const nodes = selection
+      .filter((id) => !(selection.length >= 2 && elements.find((el) => el.id === id)?.locked))
+      .map((id) => nodeRefs.current.get(id))
+      .filter((node): node is Konva.Node => Boolean(node && node.getStage()));
+    trRef.current.nodes(nodes);
+    trRef.current.getLayer()?.batchDraw();
+  }, [selection, elements, isActive]);
 
   // Keyboard nudging G�� only the active board handles it (others are mounted too).
   // Keyboard nudging
@@ -702,7 +1126,24 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     if (!isActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') return;
-      if (!selectedId || isPlaying) return;
+      if ((document.activeElement as HTMLElement | null)?.isContentEditable) return;
+      if (isPlaying) return;
+      if (selection.length >= 2) {
+        const step = e.shiftKey ? 10 : 1;
+        const delta: Record<string, [number, number]> = {
+          ArrowUp: [0, -step], ArrowDown: [0, step], ArrowLeft: [-step, 0], ArrowRight: [step, 0],
+        };
+        const d = delta[e.key];
+        if (!d) return;
+        e.preventDefault();
+        const patches: Record<string, Partial<DesignElement>> = {};
+        elements.forEach((el) => {
+          if (selection.includes(el.id) && !el.locked) patches[el.id] = { x: (el.x || 0) + d[0], y: (el.y || 0) + d[1] };
+        });
+        updateElements(patches);
+        return;
+      }
+      if (!selectedId) return;
       const el = elements.find((el) => el.id === selectedId);
       if (!el || el.locked) return;
 
@@ -735,16 +1176,135 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isActive, selectedId, elements, updateElement, recordCanvasKeyframe, selectedKeyframe, autoKeyframe, playheadTime, isPlaying]);
+  }, [isActive, selectedId, selection, elements, updateElement, updateElements, recordCanvasKeyframe, selectedKeyframe, autoKeyframe, playheadTime, isPlaying]);
 
   const checkDeselect = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
     activate();
     const clickedOnEmpty = e.target === e.target.getStage() || e.target.name() === 'canvas-bg';
-    if (clickedOnEmpty) {
+    if (!clickedOnEmpty) return;
+    const additive = isAdditiveClick(e.evt);
+    if (!additive) {
       selectElement(null);
       selectKeyframe(null);
     }
+    // Drag on empty canvas = box-select (mouse only, not during playback).
+    if (isPlaying || !('clientX' in e.evt)) return;
+    startMarquee(e.evt as MouseEvent, additive);
   };
+
+  const startMarquee = (downEvt: MouseEvent, additive: boolean) => {
+    const container = canvasContainerRef.current;
+    if (!container) return;
+    const toBanner = (evt: MouseEvent) => {
+      const rect = container.getBoundingClientRect();
+      return {
+        x: (evt.clientX - rect.left - container.clientLeft) / zoom,
+        y: (evt.clientY - rect.top - container.clientTop) / zoom,
+      };
+    };
+    const origin = toBanner(downEvt);
+    const baseSelection = additive ? selectionRef.current : [];
+    let box = { x: origin.x, y: origin.y, w: 0, h: 0 };
+
+    const onMove = (evt: MouseEvent) => {
+      const p = toBanner(evt);
+      box = {
+        x: Math.min(origin.x, p.x),
+        y: Math.min(origin.y, p.y),
+        w: Math.abs(p.x - origin.x),
+        h: Math.abs(p.y - origin.y),
+      };
+      setMarquee(box.w > 2 || box.h > 2 ? box : null);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setMarquee(null);
+      if (box.w <= 2 && box.h <= 2) return; // a plain click: already handled
+      const layer = stageRef.current?.getLayers()[0];
+      const hits = elements
+        .filter((el) => el.visible !== false && !el.locked)
+        .filter((el) => {
+          const node = nodeRefs.current.get(el.id);
+          if (!node || !layer || !node.getStage()) return false;
+          const r = node.getClientRect({ relativeTo: layer, skipShadow: true });
+          return r.x < box.x + box.w && r.x + r.width > box.x && r.y < box.y + box.h && r.y + r.height > box.y;
+        })
+        .map((el) => el.id);
+      // Touching one member of a group selects the whole group.
+      const withGroups = hits.flatMap((id) => {
+        const members = selectableGroupMembers(id);
+        return members.length >= 2 ? members : [id];
+      });
+      setSelection([...baseSelection, ...withGroups.filter((id) => !baseSelection.includes(id))]);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  // Align / distribute the selection (from the Properties panel). One element
+  // aligns to the banner; several align to their combined bounding box.
+  useEffect(() => {
+    if (!isActive) return;
+    const handler = (e: Event) => {
+      const mode = (e as CustomEvent<{ mode: AlignMode }>).detail?.mode;
+      if (!mode || isPlaying) return;
+      const layer = stageRef.current?.getLayers()[0];
+      if (!layer) return;
+      const items = selectionRef.current
+        .map((id) => {
+          const el = elements.find((item) => item.id === id);
+          const node = nodeRefs.current.get(id);
+          if (!el || el.locked || !node) return null;
+          return { el, r: node.getClientRect({ relativeTo: layer, skipShadow: true }) };
+        })
+        .filter((item): item is { el: DesignElement; r: { x: number; y: number; width: number; height: number } } => Boolean(item));
+      if (items.length === 0) return;
+
+      const patches: Record<string, Partial<DesignElement>> = {};
+      const move = (el: DesignElement, dx: number, dy: number) => {
+        if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
+        patches[el.id] = { x: Math.round(((el.x || 0) + dx) * 100) / 100, y: Math.round(((el.y || 0) + dy) * 100) / 100 };
+      };
+
+      if (mode === 'distribute-h' || mode === 'distribute-v') {
+        if (items.length < 3) return;
+        const horizontal = mode === 'distribute-h';
+        const sorted = [...items].sort((a, b) => (horizontal ? a.r.x - b.r.x : a.r.y - b.r.y));
+        const first = sorted[0].r;
+        const last = sorted[sorted.length - 1].r;
+        const span = horizontal ? last.x + last.width - first.x : last.y + last.height - first.y;
+        const total = sorted.reduce((sum, i) => sum + (horizontal ? i.r.width : i.r.height), 0);
+        const gap = (span - total) / (sorted.length - 1);
+        let cursor = horizontal ? first.x : first.y;
+        sorted.forEach(({ el, r }) => {
+          if (horizontal) move(el, cursor - r.x, 0);
+          else move(el, 0, cursor - r.y);
+          cursor += (horizontal ? r.width : r.height) + gap;
+        });
+      } else {
+        const bounds = items.length === 1
+          ? { left: 0, top: 0, right: board.width, bottom: board.height }
+          : {
+            left: Math.min(...items.map((i) => i.r.x)),
+            top: Math.min(...items.map((i) => i.r.y)),
+            right: Math.max(...items.map((i) => i.r.x + i.r.width)),
+            bottom: Math.max(...items.map((i) => i.r.y + i.r.height)),
+          };
+        items.forEach(({ el, r }) => {
+          if (mode === 'left') move(el, bounds.left - r.x, 0);
+          else if (mode === 'center') move(el, (bounds.left + bounds.right) / 2 - (r.x + r.width / 2), 0);
+          else if (mode === 'right') move(el, bounds.right - (r.x + r.width), 0);
+          else if (mode === 'top') move(el, 0, bounds.top - r.y);
+          else if (mode === 'middle') move(el, 0, (bounds.top + bounds.bottom) / 2 - (r.y + r.height / 2));
+          else if (mode === 'bottom') move(el, 0, bounds.bottom - (r.y + r.height));
+        });
+      }
+      updateElements(patches);
+    };
+    window.addEventListener('align-elements', handler);
+    return () => window.removeEventListener('align-elements', handler);
+  }, [isActive, isPlaying, elements, board.width, board.height, updateElements]);
 
   // Hand cursor over elements, default arrow over the empty canvas.
   const handleStageMouseMove = (e: Konva.KonvaEventObject<MouseEvent>) => {
@@ -814,6 +1374,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
         scaleY={zoom}
         onMouseDown={checkDeselect}
         onTouchStart={checkDeselect}
+        onDragStart={handleStageDragStart}
         onMouseMove={handleStageMouseMove}
         onMouseLeave={handleStageMouseLeave}
       >
@@ -823,8 +1384,6 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
             width={board.width}
             height={board.height}
             fill={canvasBackground}
-            onClick={() => { selectElement(null); selectKeyframe(null); }}
-            onTap={() => { selectElement(null); selectKeyframe(null); }}
           />
           {canvasBackgroundImage && (
             <BackgroundImage src={canvasBackgroundImage} width={board.width} height={board.height} />
@@ -838,7 +1397,8 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
               editingTextId={editingText?.id}
               isPlaying={isPlaying}
               registerNode={registerNode}
-              onSelect={(id) => { activate(); selectElement(id); }}
+              onSelect={(id, additive) => { activate(); handleElementSelect(id, additive); }}
+              onPress={(id, additive) => { activate(); handleElementPress(id, additive); }}
               onDragMove={handleDragMove}
               onDragEnd={handleDragEnd}
               onTransformEnd={handleTransformEnd}
@@ -857,11 +1417,41 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
             />
           ))}
 
-          {isActive && selectedId && (
+          {marquee && (
+            <Rect
+              x={marquee.x}
+              y={marquee.y}
+              width={marquee.w}
+              height={marquee.h}
+              fill="rgba(0, 161, 255, 0.08)"
+              stroke="rgb(0, 161, 255)"
+              strokeWidth={1 / zoom}
+              dash={[4 / zoom, 3 / zoom]}
+              listening={false}
+            />
+          )}
+
+          {isActive && selection.length > 0 && (
             <Transformer
               ref={trRef}
-              keepRatio={selectedElement?.type !== 'isiScroll'}
-              rotateEnabled={selectedElement?.type !== 'isiScroll'}
+              keepRatio={
+                selectedElement?.type === 'image'
+                  ? isAspectRatioLocked(selectedElement)
+                  : selectedElement?.type !== 'isiScroll' && selectedElement?.type !== 'line'
+              }
+              enabledAnchors={
+                isMulti
+                  ? []
+                  : selectedElement?.type === 'line'
+                  ? ['middle-left', 'middle-right']
+                  : isAspectRatioLocked(selectedElement)
+                  // Locked image: corner handles only, which scale both sides
+                  // together (Konva's side handles would stretch it). Hold
+                  // Shift while dragging a corner to stretch freely.
+                  ? ['top-left', 'top-right', 'bottom-left', 'bottom-right']
+                  : ['top-left', 'top-center', 'top-right', 'middle-right', 'middle-left', 'bottom-left', 'bottom-center', 'bottom-right']
+              }
+              rotateEnabled={!isMulti && selectedElement?.type !== 'isiScroll'}
               ignoreStroke={selectedElement?.type === 'isiScroll'}
               borderStroke={isEditingKeyframe ? '#f59e0b' : 'rgb(0, 161, 255)'}
               anchorStroke={isEditingKeyframe ? '#f59e0b' : 'rgb(0, 161, 255)'}
@@ -876,6 +1466,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       </Stage>
 
       <div
+        data-export-overlay={board.id}
         className="absolute left-0 top-0"
         style={{
           width: board.width,
@@ -947,6 +1538,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       {isActive && !isPlaying && linkAreas.map(({ el, link }) => (
         <div
           key={`link-area-${el.id}`}
+          data-export-ignore
           className="absolute border border-dashed border-emerald-500/50 pointer-events-none"
           style={{
             left: el.x,
@@ -999,7 +1591,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
             <div className="flex items-center justify-between px-4 py-3 border-b border-[#232330]">
               <div>
                 <h3 className="font-semibold text-gray-50 text-sm">Edit ISI content</h3>
-                <p className="text-xs text-gray-400 mt-0.5">Rich HTML double-click the ISI tray on canvas to reopen</p>
+                <p className="text-xs text-gray-400 mt-0.5">Formatted text. Double-click the ISI tray on the canvas to reopen. Use the HTML button for the source.</p>
               </div>
               <button onClick={commitISI} className="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
             </div>
@@ -1015,18 +1607,14 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
                 />
               </div>
               <div>
-                <label className="text-[11px] text-gray-400 mb-1 block">ISI body HTML</label>
-                <textarea
+                <label className="text-[11px] text-gray-400 mb-1 block">ISI body</label>
+                <IsiRichTextEditor
                   value={editingISI.html}
-                  onChange={(e) => setEditingISI({ ...editingISI, html: e.target.value })}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      e.preventDefault();
-                      commitISI();
-                    }
-                  }}
-                  className="w-full border border-[#2a2a35] rounded-lg px-3 py-2 text-sm focus:border-red-500 focus:outline-none resize-y bg-[#1a1a21] transition-all font-mono min-h-[280px] text-gray-100"
-                  spellCheck={false}
+                  onChange={(html) => setEditingISI((prev) => (prev ? { ...prev, html } : prev))}
+                  onEscape={commitISI}
+                  minHeight={280}
+                  maxHeight={520}
+                  autoFocus
                 />
               </div>
             </div>
@@ -1063,9 +1651,11 @@ export const DesignCanvas: React.FC = () => {
   } = useDesignStore();
 
   const [zoom, setZoom] = useState(1);
+  // Rounded to 2 decimals so repeated 0.1 steps don't drift (e.g. 1.2000000002).
   const setZoomClamped = useCallback((delta: number) => {
-    setZoom((current) => Math.min(Math.max(current + delta, 0.5), 3));
+    setZoom((current) => Math.round(Math.min(Math.max(current + delta, MIN_ZOOM), MAX_ZOOM) * 100) / 100);
   }, []);
+  const resetZoom = useCallback(() => setZoom(1), []);
   const zoomRef = useRef<HTMLDivElement>(null);
 
   // Live stage instances by artboard id G lets exports grab the focused board's stage.
@@ -1079,30 +1669,57 @@ export const DesignCanvas: React.FC = () => {
 
   // Export PNG (focused size).
   useEffect(() => {
-    const handleExport = () => {
+    const handleExport = async () => {
       const stage = stageRegistry.current.get(activeArtboardId);
-      if (stage) {
-        selectElement(null);
-        setTimeout(() => {
-          const dataURL = exportStageAtDesignSize(stage, canvasWidth, canvasHeight, 2);
-          const link = document.createElement('a');
-          link.download = `banner-${canvasWidth}x${canvasHeight}.png`;
-          link.href = dataURL;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-        }, 0);
+      if (!stage) {
+        console.error('Export failed: stage not found for artboard', activeArtboardId);
+        alert('Export failed: canvas stage not ready. Please try again.');
+        return;
+      }
+      selectElement(null);
+      try {
+        // Wait briefly for React to apply selectElement(null), then render + export
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const stageResult = await exportStageAtDesignSize(stage, canvasWidth, canvasHeight, 2);
+        const overlay = document.querySelector<HTMLElement>(`[data-export-overlay="${CSS.escape(activeArtboardId)}"]`);
+        const { dataURL, overlayFailed } = await compositeHtmlOverlay(stageResult.dataURL, overlay, canvasWidth, canvasHeight, 2);
+        const { skippedImages } = stageResult;
+        const link = document.createElement('a');
+        link.download = `banner-${canvasWidth}x${canvasHeight}.png`;
+        link.href = dataURL;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        if (overlayFailed) {
+          alert('PNG downloaded, but the ISI / rich text layer could not be captured. See the browser console for details.');
+        } else if (skippedImages > 0) {
+          alert(
+            `PNG downloaded, but ${skippedImages} image(s) were left out because their server ` +
+              'does not allow cross-origin access (CORS). For Firebase Storage, apply the ' +
+              "project's cors.json to the storage bucket and try again.",
+          );
+        }
+      } catch (err) {
+        console.error('Export failed:', err);
+        alert('Failed to export PNG: ' + (err instanceof Error ? err.message : String(err)));
       }
     };
-    const handleGetThumbnail = (e: any) => {
+    const handleGetThumbnail = async (e: any) => {
       const stage = activeArtboardId ? stageRegistry.current.get(activeArtboardId) : null;
       if (stage && e.detail?.callback) {
+        // Keep selection handles out of the banner thumbnail without changing
+        // the user's selection (auto-save captures while they keep working).
+        const handles = stage.find('Transformer').filter((t) => t.visible());
+        handles.forEach((t) => t.visible(false));
         try {
-          const dataURL = exportStageAtDesignSize(stage, canvasWidth, canvasHeight, 1);
+          const { dataURL } = await exportStageAtDesignSize(stage, canvasWidth, canvasHeight, 1);
           e.detail.callback(dataURL);
         } catch (err) {
           console.error('Failed to export thumbnail:', err);
           e.detail.callback(null);
+        } finally {
+          handles.forEach((t) => t.visible(true));
+          stage.batchDraw();
         }
       }
     };
@@ -1151,24 +1768,45 @@ export const DesignCanvas: React.FC = () => {
       if (!(target instanceof Element) || !target.closest('[data-canvas-board]')) return;
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      setZoomClamped(e.deltaY > 0 ? -0.1 : 0.1);
+      setZoomClamped(e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP);
     };
     container.addEventListener('wheel', handler, { passive: false });
     return () => container.removeEventListener('wheel', handler);
   }, [setZoomClamped]);
+
+  // Ctrl/Cmd + "+" / "-" / "0" zoom the artboard instead of the browser page.
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setZoomClamped(ZOOM_STEP);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        setZoomClamped(-ZOOM_STEP);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        resetZoom();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [setZoomClamped, resetZoom]);
 
   const segBtn = (active: boolean) =>
     `flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition ${
       active ? 'bg-red-600 text-white shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/10'
     }`;
 
+  const zoomBtn =
+    'flex items-center justify-center w-7 h-7 rounded-md text-gray-300 hover:text-white hover:bg-white/10 transition disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed';
+
   return (
-    <div
-      ref={(el) => {
-        zoomRef.current = el;
-      }}
-      className="flex-1 bg-gray-100 flex flex-col items-center justify-start overflow-auto p-4 sm:p-6 md:p-8 pt-10 sm:pt-14 md:pt-16 relative"
-    >
+    // Outer wrapper doesn't scroll, so the floating toolbars stay put while the
+    // (possibly zoomed-in) board scrolls underneath them.
+    <div className="flex-1 flex min-w-0 min-h-0 relative overflow-hidden">
       {/* View mode toggle */}
       <div className="absolute top-4 right-4 z-50 flex items-center gap-1 bg-[#15151c] border border-[#2a2a35] rounded-lg p-1 shadow-lg">
         <button
@@ -1187,6 +1825,41 @@ export const DesignCanvas: React.FC = () => {
         </button>
       </div>
 
+      {/* Zoom controls */}
+      <div className="absolute bottom-4 right-4 z-50 flex items-center gap-0.5 bg-[#15151c] border border-[#2a2a35] rounded-lg p-1 shadow-lg">
+        <button
+          onClick={() => setZoomClamped(-ZOOM_STEP)}
+          disabled={zoom <= MIN_ZOOM}
+          className={zoomBtn}
+          title="Zoom out (Ctrl + -)"
+          aria-label="Zoom out"
+        >
+          <ZoomOut size={14} />
+        </button>
+        <button
+          onClick={resetZoom}
+          className="min-w-[48px] h-7 px-1.5 rounded-md text-xs font-medium font-mono text-gray-200 hover:text-white hover:bg-white/10 transition"
+          title="Reset to 100% (Ctrl + 0)"
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <button
+          onClick={() => setZoomClamped(ZOOM_STEP)}
+          disabled={zoom >= MAX_ZOOM}
+          className={zoomBtn}
+          title="Zoom in (Ctrl + +)"
+          aria-label="Zoom in"
+        >
+          <ZoomIn size={14} />
+        </button>
+      </div>
+
+    <div
+      ref={(el) => {
+        zoomRef.current = el;
+      }}
+      className="flex-1 bg-gray-100 flex flex-col items-center justify-start overflow-auto p-4 sm:p-6 md:p-8 pt-10 sm:pt-14 md:pt-16 relative"
+    >
       {multiArtboardView ? (
         /* Multi-size view G�� every artboard live & editable side by side */
         <div className="w-full min-h-full flex flex-wrap items-start justify-center gap-x-4 sm:gap-x-6 md:gap-x-8 gap-y-6 sm:gap-y-8 md:gap-y-10">
@@ -1229,6 +1902,7 @@ export const DesignCanvas: React.FC = () => {
           </div>
         )
       )}
+    </div>
     </div>
   );
 };

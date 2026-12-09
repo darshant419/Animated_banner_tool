@@ -10,6 +10,8 @@ interface TemplateThumbProps {
     thumbnailUrl?: string;
     /** Max rendered height in px (cards use a taller preview than the sidebar list). */
     maxHeight?: number;
+    /** Max rendered width in px — keeps wide sizes (728×90, 970×250) from crowding compact rows. */
+    maxWidth?: number;
 }
 
 /**
@@ -24,9 +26,10 @@ export const TemplateThumb: React.FC<TemplateThumbProps> = ({
     animated = false,
     thumbnailUrl,
     maxHeight = 120,
+    maxWidth = 240,
 }) => {
     const ratio = height / width;
-    const w = Math.min(240, maxHeight / ratio);
+    const w = Math.min(maxWidth, maxHeight / ratio);
     const h = Math.min(maxHeight, w * ratio);
     const isiPct = 35;
 

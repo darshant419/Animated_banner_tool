@@ -1,8 +1,17 @@
 import { create } from 'zustand';
 import { getElementBaseState, getEntrancePreset, getKeyframeOffset } from '../utils/keyframes';
 import { getLivePlayhead } from '../utils/livePlayhead';
+import {
+    getGroupMemberIds,
+    groupElementsInOrder,
+    newGroupId,
+    nextGroupName,
+    normalizeGroupOrder,
+    stepLayer,
+    ungroupInOrder,
+} from '../utils/layerGroups';
 
-export type ElementType = 'text' | 'rect' | 'circle' | 'image' | 'video' | 'isiScroll' | 'shape' | 'html' | 'piStrip';
+export type ElementType = 'text' | 'rect' | 'circle' | 'line' | 'image' | 'video' | 'isiScroll' | 'shape' | 'html' | 'piStrip';
 
 export interface AnimationKeyframe {
     id: string;
@@ -92,6 +101,19 @@ export interface DesignElement {
     height?: number;
     naturalWidth?: number;
     naturalHeight?: number;
+    /** Image blur in px (0 / unset = sharp). See utils/imageEffects. */
+    blur?: number;
+    /**
+     * Images only: resize keeping the current proportions (canvas corner
+     * handles + width/height fields). Unset counts as locked.
+     */
+    lockAspectRatio?: boolean;
+    /**
+     * Layer group: every member carries the same id and name (see
+     * utils/layerGroups). Members stay next to each other in z-order.
+     */
+    groupId?: string;
+    groupName?: string;
     name?: string;
     visible?: boolean;
     locked?: boolean;
@@ -116,6 +138,14 @@ export interface DesignElement {
     cornerRadius?: number;
     stroke?: string;
     strokeWidth?: number;
+    /** Rect / circle fill mode; gradients use gradientStart → gradientEnd. */
+    fillType?: 'solid' | 'linear' | 'radial';
+    gradientStart?: string;
+    gradientEnd?: string;
+    /** Linear gradient direction in degrees (CSS convention: 90 = left → right). */
+    gradientAngle?: number;
+    /** Line element dash style. */
+    lineStyle?: 'solid' | 'dashed' | 'dotted';
     letterSpacing?: number;
     lineHeight?: number;
     shadowBlur?: number;
@@ -207,12 +237,12 @@ export interface DesignElement {
     isiLetterSpacing?: number;
     /** Vertical gap between the ISI bullet-list items, in px (defaults to 4). */
     isiBulletSpacing?: number;
-    /** Left indent applied to the ISI bullet list, in px (defaults to 11). */
+    /** Left indent applied to the ISI bullet list, in px (defaults to 0). */
     isiBulletIndent?: number;
     /**
      * Gap between the bullet glyph and the item text, in px. Applied to the
      * hanging indent so wrapped lines line up under the first character
-     * (defaults to 2, matching the reference EMR banner).
+     * (defaults to 4).
      */
     isiBulletGap?: number;
     isiFontFamily?: string;
@@ -317,9 +347,15 @@ interface HistoryState {
     activeArtboardId: string;
 }
 
-interface DesignState {
+export interface DesignState {
     elements: DesignElement[];
     selectedId: string | null;
+    /**
+     * Multi-selection (2+ elements). Empty when 0 or 1 element is selected —
+     * a single selection lives in `selectedId` only, and `selectedId` is null
+     * while several elements are selected. Use `getSelectedIds()` to read both.
+     */
+    selectedIds: string[];
     selectedKeyframe: SelectedKeyframe | null;
     playheadTime: number;
     isPlaying: boolean;
@@ -356,12 +392,31 @@ interface DesignState {
     updateElement: (id: string, updates: Partial<DesignElement>) => void;
     duplicateElement: (id: string) => void;
     selectElement: (id: string | null) => void;
+    /** Replaces the selection (0, 1 or many elements). */
+    setSelection: (ids: string[]) => void;
+    /** Adds/removes one element from the selection (Shift / Ctrl / Cmd + click). */
+    toggleSelection: (id: string) => void;
+    /** Updates several elements in one undo step. */
+    updateElements: (patches: Record<string, Partial<DesignElement>>) => void;
+    /** Removes several elements in one undo step. */
+    removeElements: (ids: string[]) => void;
+    /** Duplicates several elements in one undo step and selects the copies. */
+    duplicateElements: (ids: string[]) => void;
     removeElement: (id: string) => void;
     reorderElement: (id: string, type: 'up' | 'down' | 'top' | 'bottom') => void;
     /** Move an element to a specific z-order index (final position in the elements array). */
     moveElement: (id: string, toIndex: number) => void;
     toggleVisibility: (id: string) => void;
     toggleLock: (id: string) => void;
+
+    // Layer groups (utils/layerGroups)
+    /** Groups the elements into a new group and selects them; returns its id. */
+    groupElements: (ids: string[]) => string | null;
+    /** Dissolves a group, keeping its members selected. */
+    ungroup: (groupId: string) => void;
+    renameGroup: (groupId: string, name: string) => void;
+    /** Replaces the element order (and group membership) in one undo step. */
+    setElementOrder: (elements: DesignElement[]) => void;
 
     // Keyframe Actions
     autoKeyframe: boolean;
@@ -405,10 +460,16 @@ interface DesignState {
     projectName: string;
     isSaving: boolean;
     lastSavedAt: number | null;
+    /** True while the design has edits that auto-save has not written yet. */
+    hasUnsavedChanges: boolean;
+    /** Last auto-save / save failure message (cleared by the next successful save). */
+    saveError: string | null;
     setProjectId: (id: string | null) => void;
     setProjectName: (name: string) => void;
     setIsSaving: (isSaving: boolean) => void;
     setLastSavedAt: (timestamp: number | null) => void;
+    setHasUnsavedChanges: (value: boolean) => void;
+    setSaveError: (message: string | null) => void;
     /** Replaces the design with a built-in template (elements + size + duration). */
     loadTemplate: (elements: DesignElement[], width: number, height: number, totalDuration?: number) => void;
     /**
@@ -478,6 +539,78 @@ const defaultArtboard = (): Artboard => ({ id: 'art-1', label: '300x250', width:
 
 const elementLabel = (el: DesignElement) =>
     el.name || `${el.type.charAt(0).toUpperCase() + el.type.slice(1)} ${el.id.slice(-4)}`;
+
+/** Every selected element id: the multi-selection, or the single selection. */
+export const getSelectedIds = (state: Pick<DesignState, 'selectedId' | 'selectedIds'>): string[] =>
+    state.selectedIds.length >= 2 ? state.selectedIds : state.selectedId ? [state.selectedId] : [];
+
+/** After undo/redo, keep a multi-selection only if 2+ of its elements still exist. */
+const keepMultiSelection = (ids: string[], existing: Set<string>): string[] => {
+    const kept = ids.filter((id) => existing.has(id));
+    return kept.length >= 2 ? kept : [];
+};
+
+/** A copy of an element, offset by 12px, with fresh ids for its keyframes/animations. */
+const cloneElement = (el: DesignElement): DesignElement => ({
+    ...el,
+    id: `el-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+    name: `${el.name || elementLabel(el)} Copy`,
+    x: (el.x || 0) + 12,
+    y: (el.y || 0) + 12,
+    // A copy of a PI strip docked in an ISI tray becomes a free layer; a
+    // second docked strip would be hidden in the same tray.
+    dockedIsiId: undefined,
+    anim: el.anim
+        ? {
+            ...el.anim,
+            keyframes: el.anim.keyframes.map((k) => ({
+                ...k,
+                id: `kf-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+            })),
+        }
+        : undefined,
+    animations: el.animations?.map((b) => ({
+        ...b,
+        id: `${b.id}-copy-${Math.floor(Math.random() * 1e4)}`,
+    })),
+});
+
+/**
+ * Inserts copies of `sources`. Copying a whole group makes a new group (on
+ * top, like any copy); copying part of a group keeps the copies in that group,
+ * right after its last member, so the group stays in one block.
+ */
+const insertClones = (elements: DesignElement[], sources: DesignElement[]) => {
+    const sourceIds = new Set(sources.map((s) => s.id));
+    const renamedGroups = new Map<string, string>();
+    sources.forEach((s) => {
+        if (!s.groupId || renamedGroups.has(s.groupId)) return;
+        const whole = getGroupMemberIds(elements, s.groupId).every((id) => sourceIds.has(id));
+        if (whole) renamedGroups.set(s.groupId, newGroupId());
+    });
+
+    const clones = sources.map((s) => {
+        const c = cloneElement(s);
+        if (s.groupId && renamedGroups.has(s.groupId)) {
+            return { ...c, groupId: renamedGroups.get(s.groupId), groupName: `${s.groupName || 'Group'} Copy` };
+        }
+        return c;
+    });
+
+    const next = [...elements];
+    const onTop: DesignElement[] = [];
+    clones.forEach((c, i) => {
+        const source = sources[i];
+        if (source.groupId && !renamedGroups.has(source.groupId)) {
+            let last = -1;
+            next.forEach((el, i) => { if (el.groupId === c.groupId) last = i; });
+            next.splice(last + 1, 0, c);
+        } else {
+            onTop.push(c);
+        }
+    });
+    return { elements: [...next, ...onTop], clones };
+};
 
 const snapshot = (state: DesignState): HistoryState => ({
     elements: state.elements,
@@ -594,9 +727,10 @@ const withKeyframes = (el: DesignElement, keyframes: AnimationKeyframe[]): Desig
     };
 };
 
-export const useDesignStore = create<DesignState>((set) => ({
+export const useDesignStore = create<DesignState>((set, get) => ({
     elements: [],
     selectedId: null,
+    selectedIds: [],
     selectedKeyframe: null,
     autoKeyframe: false,
     autoKeyframeAtStart: false,
@@ -623,16 +757,21 @@ export const useDesignStore = create<DesignState>((set) => ({
     projectName: 'Untitled Banner',
     isSaving: false,
     lastSavedAt: null,
+    hasUnsavedChanges: false,
+    saveError: null,
     setProjectId: (id) => set({ projectId: id }),
     setProjectName: (name) => set({ projectName: name }),
     setIsSaving: (isSaving) => set({ isSaving }),
     setLastSavedAt: (timestamp) => set({ lastSavedAt: timestamp }),
+    setHasUnsavedChanges: (value) => set({ hasUnsavedChanges: value }),
+    setSaveError: (message) => set({ saveError: message }),
 
     clearHistory: () => set({ past: [], future: [] }),
 
     reset: () => set({
         elements: [],
         selectedId: null,
+        selectedIds: [],
         selectedKeyframe: null,
         playheadTime: 0,
         isPlaying: false,
@@ -655,6 +794,8 @@ export const useDesignStore = create<DesignState>((set) => ({
         projectName: 'Untitled Banner',
         isSaving: false,
         lastSavedAt: null,
+        hasUnsavedChanges: false,
+        saveError: null,
     }),
 
     addElement: (element) =>
@@ -662,6 +803,7 @@ export const useDesignStore = create<DesignState>((set) => ({
             ...saveHistory(state),
             ...withActiveElements(state, [...state.elements, element]),
             selectedId: element.id,
+            selectedIds: [],
         })),
 
     updateElement: (id, updates) =>
@@ -684,37 +826,93 @@ export const useDesignStore = create<DesignState>((set) => ({
 
     selectElement: (id) => set((state) => ({
         selectedId: id,
+        selectedIds: [],
         selectedKeyframe: id ? state.selectedKeyframe : null,
     })),
+
+    setSelection: (ids) => set((state) => {
+        const unique = Array.from(new Set(ids)).filter((id) => state.elements.some((el) => el.id === id));
+        if (unique.length >= 2) return { selectedId: null, selectedIds: unique, selectedKeyframe: null };
+        const id = unique[0] ?? null;
+        return {
+            selectedId: id,
+            selectedIds: [],
+            selectedKeyframe: id && state.selectedKeyframe?.elementId === id ? state.selectedKeyframe : null,
+        };
+    }),
+
+    toggleSelection: (id) => {
+        const current = getSelectedIds(get());
+        const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
+        get().setSelection(next);
+    },
+
+    updateElements: (patches) =>
+        set((state) => {
+            if (Object.keys(patches).length === 0) return state;
+            return {
+                ...saveHistory(state),
+                ...withActiveElements(
+                    state,
+                    state.elements.map((el) => {
+                        const updates = patches[el.id];
+                        if (!updates) return el;
+                        // Same rule as updateElement: a new main/loop preset
+                        // replaces hand-set keyframes.
+                        const next = { ...el, ...updates };
+                        return presetReplacesKeyframes(updates, next) ? { ...next, anim: undefined } : next;
+                    }),
+                ),
+            };
+        }),
+
+    removeElements: (ids) =>
+        set((state) => {
+            const doomed = new Set(ids);
+            if (doomed.size === 0) return state;
+            return {
+                ...saveHistory(state),
+                selectedId: state.selectedId && doomed.has(state.selectedId) ? null : state.selectedId,
+                selectedIds: [],
+                selectedKeyframe:
+                    state.selectedKeyframe && doomed.has(state.selectedKeyframe.elementId) ? null : state.selectedKeyframe,
+                ...withActiveElements(
+                    state,
+                    state.elements
+                        .filter((el) => !doomed.has(el.id))
+                        .map((el) => (el.type === 'piStrip' && el.dockedIsiId && doomed.has(el.dockedIsiId)
+                            ? { ...el, dockedIsiId: undefined }
+                            : el)),
+                ),
+            };
+        }),
+
+    duplicateElements: (ids) =>
+        set((state) => {
+            // Keep the copies in the originals' stacking order.
+            const sources = state.elements.filter((el) => ids.includes(el.id));
+            if (sources.length === 0) return state;
+            const { elements: nextElements, clones } = insertClones(state.elements, sources);
+            const cloneIds = clones.map((c) => c.id);
+            return {
+                ...saveHistory(state),
+                ...withActiveElements(state, nextElements),
+                selectedId: cloneIds.length === 1 ? cloneIds[0] : null,
+                selectedIds: cloneIds.length >= 2 ? cloneIds : [],
+                selectedKeyframe: null,
+            };
+        }),
 
     duplicateElement: (id) =>
         set((state) => {
             const el = state.elements.find((e) => e.id === id);
             if (!el) return state;
-            const clone: DesignElement = {
-                ...el,
-                id: `el-${Date.now()}-${Math.floor(Math.random() * 1e4)}`,
-                name: `${el.name || elementLabel(el)} Copy`,
-                x: (el.x || 0) + 12,
-                y: (el.y || 0) + 12,
-                anim: el.anim
-                    ? {
-                        ...el.anim,
-                        keyframes: el.anim.keyframes.map((k) => ({
-                            ...k,
-                            id: `kf-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
-                        })),
-                    }
-                    : undefined,
-                animations: el.animations?.map((b) => ({
-                    ...b,
-                    id: `${b.id}-copy-${Math.floor(Math.random() * 1e4)}`,
-                })),
-            };
+            const { elements: nextElements, clones: [clone] } = insertClones(state.elements, [el]);
             return {
                 ...saveHistory(state),
-                ...withActiveElements(state, [...state.elements, clone]),
+                ...withActiveElements(state, nextElements),
                 selectedId: clone.id,
+                selectedIds: [],
             };
         }),
 
@@ -722,6 +920,7 @@ export const useDesignStore = create<DesignState>((set) => ({
         set((state) => ({
             ...saveHistory(state),
             selectedId: state.selectedId === id ? null : state.selectedId,
+            selectedIds: [],
             selectedKeyframe:
                 state.selectedKeyframe?.elementId === id ? null : state.selectedKeyframe,
             ...withActiveElements(
@@ -738,21 +937,10 @@ export const useDesignStore = create<DesignState>((set) => ({
 
     reorderElement: (id, type) =>
         set((state) => {
-            const index = state.elements.findIndex((el) => el.id === id);
-            if (index === -1) return state;
-            const newElements = [...state.elements];
-            const [el] = newElements.splice(index, 1);
-
-            if (type === 'top') {
-                newElements.push(el);
-            } else if (type === 'bottom') {
-                newElements.unshift(el);
-            } else if (type === 'up') {
-                newElements.splice(Math.min(index + 1, newElements.length), 0, el);
-            } else {
-                newElements.splice(Math.max(index - 1, 0), 0, el);
-            }
-
+            // Group-aware: a member stays inside its group, a free layer
+            // steps over a whole group.
+            const newElements = stepLayer(state.elements, id, type);
+            if (!newElements) return state;
             return { ...saveHistory(state), ...withActiveElements(state, newElements) };
         }),
 
@@ -765,8 +953,49 @@ export const useDesignStore = create<DesignState>((set) => ({
             const newElements = [...state.elements];
             const [el] = newElements.splice(fromIndex, 1);
             newElements.splice(target, 0, el);
-            return { ...saveHistory(state), ...withActiveElements(state, newElements) };
+            return { ...saveHistory(state), ...withActiveElements(state, normalizeGroupOrder(newElements)) };
         }),
+
+    groupElements: (ids) => {
+        const state = get();
+        const members = state.elements.filter((el) => ids.includes(el.id));
+        if (members.length === 0) return null;
+        const groupId = newGroupId();
+        const elements = groupElementsInOrder(state.elements, ids, groupId, nextGroupName(state.elements));
+        set({
+            ...saveHistory(state),
+            ...withActiveElements(state, elements),
+        });
+        get().setSelection(members.map((el) => el.id));
+        return groupId;
+    },
+
+    ungroup: (groupId) => {
+        const state = get();
+        const memberIds = getGroupMemberIds(state.elements, groupId);
+        if (memberIds.length === 0) return;
+        set({
+            ...saveHistory(state),
+            ...withActiveElements(state, ungroupInOrder(state.elements, groupId)),
+        });
+        get().setSelection(memberIds);
+    },
+
+    renameGroup: (groupId, name) =>
+        set((state) => {
+            const trimmed = name.trim();
+            if (!trimmed || !state.elements.some((el) => el.groupId === groupId)) return state;
+            return {
+                ...saveHistory(state),
+                ...withActiveElements(
+                    state,
+                    state.elements.map((el) => (el.groupId === groupId ? { ...el, groupName: trimmed } : el)),
+                ),
+            };
+        }),
+
+    setElementOrder: (elements) =>
+        set((state) => ({ ...saveHistory(state), ...withActiveElements(state, normalizeGroupOrder(elements)) })),
 
     toggleVisibility: (id) =>
         set((state) => ({
@@ -1131,7 +1360,7 @@ export const useDesignStore = create<DesignState>((set) => ({
             };
         }),
 
-    setMultiArtboardView: (value) => set({ multiArtboardView: value, selectedId: null }),
+    setMultiArtboardView: (value) => set({ multiArtboardView: value, selectedId: null, selectedIds: [] }),
 
     setSize: (width, height) =>
         set((state) => {
@@ -1161,6 +1390,7 @@ export const useDesignStore = create<DesignState>((set) => ({
             return {
                 elements: clean,
                 selectedId: null,
+                selectedIds: [],
                 selectedKeyframe: null,
                 playheadTime: 0,
                 isPlaying: false,
@@ -1191,6 +1421,7 @@ export const useDesignStore = create<DesignState>((set) => ({
                 projectName: template.name || 'Untitled Banner',
                 elements: cleanElements,
                 selectedId: null,
+                selectedIds: [],
                 selectedKeyframe: null,
                 playheadTime: 0,
                 isPlaying: false,
@@ -1210,6 +1441,8 @@ export const useDesignStore = create<DesignState>((set) => ({
                 past: [],
                 future: [],
                 lastSavedAt: null,
+                hasUnsavedChanges: false,
+                saveError: null,
             };
         }),
 
@@ -1248,6 +1481,7 @@ export const useDesignStore = create<DesignState>((set) => ({
                 projectName: project.name || 'Untitled Banner',
                 elements: activeElements,
                 selectedId: null,
+                selectedIds: [],
                 selectedKeyframe: null,
                 playheadTime: 0,
                 isPlaying: false,
@@ -1267,6 +1501,8 @@ export const useDesignStore = create<DesignState>((set) => ({
                 past: [],
                 future: [],
                 lastSavedAt: Date.now(),
+                hasUnsavedChanges: false,
+                saveError: null,
             };
         }),
 
@@ -1274,6 +1510,7 @@ export const useDesignStore = create<DesignState>((set) => ({
         if (state.past.length === 0) return state;
         const previous = state.past[state.past.length - 1];
         const newPast = state.past.slice(0, -1);
+        const restoredIds = new Set(previous.elements.map((el) => el.id));
         return {
             past: newPast,
             future: [snapshot(state), ...state.future],
@@ -1289,7 +1526,9 @@ export const useDesignStore = create<DesignState>((set) => ({
             clickTagTarget: previous.clickTagTarget,
             artboards: previous.artboards,
             activeArtboardId: previous.activeArtboardId,
-            selectedId: null,
+            // Keep the current selection if that element still exists after undo
+            selectedId: restoredIds.has(state.selectedId ?? '') ? state.selectedId : null,
+            selectedIds: keepMultiSelection(state.selectedIds, restoredIds),
             selectedKeyframe: null,
         };
     }),
@@ -1298,6 +1537,7 @@ export const useDesignStore = create<DesignState>((set) => ({
         if (state.future.length === 0) return state;
         const next = state.future[0];
         const newFuture = state.future.slice(1);
+        const restoredIds = new Set(next.elements.map((el) => el.id));
         return {
             past: [...state.past, snapshot(state)],
             future: newFuture,
@@ -1313,7 +1553,9 @@ export const useDesignStore = create<DesignState>((set) => ({
             clickTagTarget: next.clickTagTarget,
             artboards: next.artboards,
             activeArtboardId: next.activeArtboardId,
-            selectedId: null,
+            // Keep the current selection if that element still exists after redo
+            selectedId: restoredIds.has(state.selectedId ?? '') ? state.selectedId : null,
+            selectedIds: keepMultiSelection(state.selectedIds, restoredIds),
             selectedKeyframe: null,
         };
     }),

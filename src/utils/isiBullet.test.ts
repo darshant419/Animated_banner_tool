@@ -19,7 +19,7 @@ describe('ISI bullet spacing', () => {
 
     describe('getIsiBulletSpacing', () => {
         it('falls back to the default spacing, with the bullets flush (indent 0)', () => {
-            expect(getIsiBulletSpacing({})).toEqual({ spacing: 4, indent: 0, gap: 2, itemIndent: 2 });
+            expect(getIsiBulletSpacing({})).toEqual({ spacing: 4, indent: 0, gap: 4, itemIndent: 9 });
         });
 
         it('uses the values chosen by the designer', () => {
@@ -27,7 +27,7 @@ describe('ISI bullet spacing', () => {
                 spacing: 12,
                 indent: 20,
                 gap: 6,
-                itemIndent: 6,
+                itemIndent: 11,
             });
         });
 
@@ -36,7 +36,7 @@ describe('ISI bullet spacing', () => {
                 spacing: 0,
                 indent: 0,
                 gap: 0,
-                itemIndent: 0,
+                itemIndent: 5,
             });
         });
     });
@@ -45,8 +45,8 @@ describe('ISI bullet spacing', () => {
         it('emits scoped declarations with a hanging indent', () => {
             expect(buildIsiBulletCss('el-isi-1', isi({ isiBulletSpacing: 10, isiBulletIndent: 24, isiBulletGap: 6 }))).toEqual([
                 '#el-isi-1 .isi ul { padding-left: 24px !important; }',
-                '#el-isi-1 .isi ul li { margin-bottom: 10px !important; margin-left: 0; text-indent: -6px; padding-left: 6px; }',
-                '#el-isi-1 .isi ul li::before { left: -6px; }',
+                '#el-isi-1 .isi ul li { margin-bottom: 10px !important; margin-left: 0; text-indent: -11px; padding-left: 11px; }',
+                '#el-isi-1 .isi ul li::before { width: 11px; text-indent: 0; line-height: inherit; }',
             ]);
         });
 
@@ -107,8 +107,8 @@ describe('ISI bullet spacing', () => {
             const pkg = await build([isi({ isiBulletSpacing: 10, isiBulletIndent: 24, isiBulletGap: 6 })]);
 
             expect(pkg.css).toContain('#el-isi-1 .isi ul { padding-left: 24px !important; }');
-            expect(pkg.css).toContain('margin-bottom: 10px !important; margin-left: 0; text-indent: -6px; padding-left: 6px;');
-            expect(pkg.css).toContain('#el-isi-1 .isi ul li::before { left: -6px; }');
+            expect(pkg.css).toContain('margin-bottom: 10px !important; margin-left: 0; text-indent: -11px; padding-left: 11px;');
+            expect(pkg.css).toContain('#el-isi-1 .isi ul li::before { width: 11px; text-indent: 0; line-height: inherit; }');
         });
 
         it('overrides the mb-7 class that every template bullet carries', async () => {

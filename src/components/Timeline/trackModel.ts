@@ -19,6 +19,7 @@ export const TYPE_COLORS: Record<DesignElement['type'], string> = {
     text: '#8b7cf6',
     rect: '#5b8def',
     circle: '#5b8def',
+    line: '#5b8def',
     shape: '#5b8def',
     image: '#d99a2b',
     video: '#d99a2b',

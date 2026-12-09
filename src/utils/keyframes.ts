@@ -86,7 +86,10 @@ export const getElementBaseState = (el: DesignElement): ElementBaseState => ({
     rotation: el.rotation || 0,
     scaleX: el.scaleX || 1,
     scaleY: el.scaleY || 1,
-    blur: el.shadowBlur || 0,
+    // Keyframe blur is an animated blur on top of the element's own look. It
+    // used to start from shadowBlur, which blurred every shadowed element in
+    // the export whenever it had an entrance animation.
+    blur: 0,
     transformOrigin: el.transformOrigin || '50% 50%',
 });
 
