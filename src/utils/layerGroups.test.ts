@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { DesignElement } from '../store/designStore';
 import { getSelectedIds, useDesignStore } from '../store/designStore';
 import {
+    buildFrontFirstRows,
     buildLayerRows,
+    moveFrontFirstRow,
     moveLayerRow,
     normalizeGroupOrder,
     shiftElementTiming,
@@ -153,5 +155,42 @@ describe('animating a group', () => {
     it('keeps keyframes for plain patches such as moves', () => {
         useDesignStore.getState().updateElements({ a: { x: 40 } });
         expect(useDesignStore.getState().elements[0].anim?.keyframes).toHaveLength(1);
+    });
+});
+
+describe('timeline order (front-most layer first)', () => {
+    const label = (rows: ReturnType<typeof buildFrontFirstRows>) => rows.map((r) => (r.kind === 'group' ? `[${r.groupId}]` : r.el.id)).join(',');
+    // z-order: a is the background, d is in front.
+    const list = [el('a'), el('b', 'g'), el('c', 'g'), el('d')];
+
+    it('lists the front-most layer at the top and the background last', () => {
+        expect(label(buildFrontFirstRows(list, new Set()))).toBe('d,[g],c,b,a');
+        expect(label(buildFrontFirstRows(list, new Set(['g'])))).toBe('d,[g],a');
+    });
+
+    it('puts a newly added layer at the top of the list', () => {
+        expect(label(buildFrontFirstRows([...list, el('new')], new Set()))[0]).toBe('n');
+    });
+
+    it('dragging a row up brings the layer forward', () => {
+        const rows = buildFrontFirstRows(list, new Set());
+        // Drag the background (last row) to the very top.
+        expect(ids(moveFrontFirstRow(list, rows, 4, 0)!)).toBe('b,c,d,a');
+        // Drag the front layer to the bottom: it becomes the background.
+        expect(ids(moveFrontFirstRow(list, rows, 0, rows.length)!)).toBe('d,a,b,c');
+    });
+
+    it('drops an element between group members into the group, in the order shown', () => {
+        const rows = buildFrontFirstRows(list, new Set());
+        // a dropped between c and b: shown c, a, b, so a sits above b, below c.
+        const next = moveFrontFirstRow(list, rows, 4, 3)!;
+        expect(ids(next)).toBe('b,a,c,d');
+        expect(next.find((e) => e.id === 'a')?.groupId).toBe('g');
+    });
+
+    it('moves a whole group', () => {
+        const rows = buildFrontFirstRows(list, new Set());
+        expect(ids(moveFrontFirstRow(list, rows, 1, 0)!)).toBe('a,d,b,c');
+        expect(moveFrontFirstRow(list, rows, 1, 2)).toBeNull();
     });
 });

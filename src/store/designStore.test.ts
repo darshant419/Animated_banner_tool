@@ -280,6 +280,84 @@ describe('designStore', () => {
             expect(frames[1]).toMatchObject({ time: 1.0, x: 200, y: 300, scaleX: 2 });
         });
 
+        it('auto-key during a fade-in entrance animates to the dropped spot instead of moving the resting place', () => {
+            const store = useDesignStore.getState();
+            store.addElement(textEl({ enterAnimation: 'fadeIn', animation: 'fadeIn', animationDuration: 1 }));
+            // Right at the end of the 1s entrance.
+            store.setPlayheadTime(1);
+            store.recordCanvasKeyframe('el-1', { x: 200, y: 130 });
+
+            const el = useDesignStore.getState().elements[0];
+            // The resting place (start of the motion) is untouched.
+            expect(el.x).toBe(100);
+            expect(el.y).toBe(80);
+            const frames = el.anim!.keyframes;
+            // Entrance baked into keyframes on the banner clock: 0s start, 1s drop.
+            expect(frames[0]).toMatchObject({ time: 0, x: 100, y: 80, opacity: 0 });
+            expect(frames[frames.length - 1]).toMatchObject({ time: 1, x: 200, y: 130, opacity: 100 });
+            expect(el.enterAnimation).toBeUndefined();
+        });
+
+        it('auto-key in the middle of an entrance keeps the element where it was dropped afterwards', () => {
+            const store = useDesignStore.getState();
+            store.addElement(textEl({ enterAnimation: 'fadeIn', animation: 'fadeIn', animationDuration: 1 }));
+            store.setPlayheadTime(0.5);
+            store.recordCanvasKeyframe('el-1', { x: 160 });
+
+            const frames = useDesignStore.getState().elements[0].anim!.keyframes;
+            expect(frames.map((k) => k.time)).toEqual([0, 0.5, 1]);
+            expect(frames[1].x).toBe(160);
+            // The fade carries on from the opacity on screen at 0.5s…
+            expect(frames[1].opacity).toBeGreaterThan(0);
+            expect(frames[1].opacity).toBeLessThan(100);
+            // …and the end of the entrance follows the move.
+            expect(frames[2]).toMatchObject({ x: 160, opacity: 100 });
+        });
+
+        it('auto-key at 0s with an entrance still sets the resting place', () => {
+            const store = useDesignStore.getState();
+            store.addElement(textEl({ enterAnimation: 'fadeIn', animation: 'fadeIn', animationDuration: 1 }));
+            store.setPlayheadTime(0);
+            store.recordCanvasKeyframe('el-1', { x: 40 });
+
+            const el = useDesignStore.getState().elements[0];
+            expect(el.x).toBe(40);
+            expect(el.enterAnimation).toBe('fadeIn');
+        });
+
+        it('a new keyframe between two others keeps the interpolated pose for untouched channels', () => {
+            const store = useDesignStore.getState();
+            store.addElement(textEl());
+            store.setPlayheadTime(2);
+            store.recordCanvasKeyframe('el-1', { scaleX: 3, scaleY: 3 });
+            store.setPlayheadTime(1);
+            store.recordCanvasKeyframe('el-1', { x: 300 });
+
+            const frames = useDesignStore.getState().elements[0].anim!.keyframes;
+            const mid = frames.find((k) => k.time === 1)!;
+            expect(mid.x).toBe(300);
+            // Halfway through the 1 → 3 scale (eased), not the 0s value of 1.
+            expect(mid.scaleX).toBeGreaterThan(1);
+            expect(mid.scaleX).toBeLessThan(3);
+        });
+
+        it('records keyframes for several elements in one undo step', () => {
+            const store = useDesignStore.getState();
+            store.addElement(textEl());
+            store.addElement(textEl({ id: 'el-2', x: 10, y: 10 }));
+            store.setPlayheadTime(1.5);
+            store.recordCanvasKeyframes([
+                { elementId: 'el-1', updates: { x: 150, y: 80 } },
+                { elementId: 'el-2', updates: { x: 60, y: 10 } },
+            ]);
+
+            const [a, b] = useDesignStore.getState().elements;
+            expect(a.anim!.keyframes.map((k) => [k.time, k.x])).toEqual([[0, 100], [1.5, 150]]);
+            expect(b.anim!.keyframes.map((k) => [k.time, k.x])).toEqual([[0, 10], [1.5, 60]]);
+            useDesignStore.getState().undo();
+            expect(useDesignStore.getState().elements.every((e) => !e.anim?.keyframes?.length)).toBe(true);
+        });
+
         it('toggles autoKeyframe setting', () => {
             const store = useDesignStore.getState();
             expect(store.autoKeyframe).toBe(false);

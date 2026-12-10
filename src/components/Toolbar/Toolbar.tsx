@@ -1,14 +1,16 @@
 import React from 'react';
-import { Plus, Type, Layers, Shapes, Layout, FileJson } from 'lucide-react';
+import { Plus, Type, Layers, Shapes, Layout, FileJson, ScrollText } from 'lucide-react';
 import { useDesignStore } from '../../store/designStore';
 import { getSafeElementPosition } from '../../utils/canvasPosition';
+import { createIsiPreset } from '../../utils/isiPreset';
 
 /**
  * 'select' means "no side panel open". 'insert', 'assets', 'templates',
- * 'layers' and 'variations' each open their side panel; 'text' is a quick-add.
+ * 'layers' and 'variations' each open their side panel; 'text' and 'isi' are
+ * quick-adds.
  */
 export type ToolType =
-    | 'select' | 'insert' | 'text'
+    | 'select' | 'insert' | 'text' | 'isi'
     | 'assets' | 'templates' | 'layers' | 'variations';
 
 const PANEL_TOOLS: ToolType[] = ['insert', 'assets', 'templates', 'layers', 'variations'];
@@ -19,7 +21,7 @@ interface ToolbarProps {
 }
 
 export const Toolbar: React.FC<ToolbarProps> = ({ activeTool, onToolChange }) => {
-    const { addElement, canvasWidth, canvasHeight } = useDesignStore();
+    const { addElement, selectElement, elements, canvasWidth, canvasHeight } = useDesignStore();
 
     const handleToolClick = (tool: ToolType) => {
         if (PANEL_TOOLS.includes(tool)) {
@@ -44,6 +46,18 @@ export const Toolbar: React.FC<ToolbarProps> = ({ activeTool, onToolChange }) =>
                 fill: '#000000',
             });
         }
+
+        if (tool === 'isi') {
+            // A banner has one ISI: select it when there is one already.
+            const existing = elements.find((el) => el.type === 'isiScroll');
+            if (existing) {
+                selectElement(existing.id);
+                return;
+            }
+            const preset = createIsiPreset(canvasWidth);
+            const { x, y } = getSafeElementPosition(canvasWidth, canvasHeight, preset);
+            addElement({ id: Date.now().toString(), ...preset, x, y });
+        }
     };
 
     return (
@@ -59,6 +73,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({ activeTool, onToolChange }) =>
                 icon={<Type size={20} />}
                 label="Text"
                 onClick={() => handleToolClick('text')}
+            />
+            <ToolButton
+                icon={<ScrollText size={20} />}
+                label="ISI"
+                onClick={() => handleToolClick('isi')}
             />
             <ToolButton
                 icon={<Shapes size={20} />}

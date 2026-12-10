@@ -278,3 +278,56 @@ label:has(input[type='radio']) {
 [data-rich-text] li::marker {
   color: var(--marker-color, currentColor);
 }
+
+/* Properties panel (components/PropertiesPanel/ui.tsx) */
+/* Number fields: no spinner arrows; type, use the arrow keys or drag the prefix. */
+.pp-number::-webkit-outer-spin-button,
+.pp-number::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.pp-number {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+/* Sliders: thin track, round thumb in the accent colour. */
+.pp-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+.pp-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgb(var(--ui-600));
+}
+.pp-range::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgb(var(--ui-600));
+}
+.pp-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 999px;
+  background: #fff;
+  border: 2px solid #ef4444;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+}
+.pp-range::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #fff;
+  border: 2px solid #ef4444;
+}
+.pp-range:focus-visible {
+  outline: none;
+}
+.pp-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px rgb(239 68 68 / 0.25);
+}

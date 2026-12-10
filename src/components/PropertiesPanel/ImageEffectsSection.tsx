@@ -2,7 +2,8 @@ import React from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { DesignElement } from '../../store/designStore';
 import { DEFAULT_IMAGE_SHADOW, IMAGE_BLUR_MAX, NO_SHADOW, getImageBlur } from '../../utils/imageEffects';
-import { ShadowControls, SliderField } from './ShadowControls';
+import { ShadowControls } from './ShadowControls';
+import { HeaderLink, Section, SliderField } from './ui';
 
 interface ImageEffectsSectionProps {
     element: DesignElement;
@@ -21,22 +22,19 @@ export const ImageEffectsSection: React.FC<ImageEffectsSectionProps> = ({ elemen
     const hasEffects = opacity !== 100 || blur > 0 || Boolean(element.shadowColor);
 
     return (
-        <div className="space-y-4 border-t border-ui-700 pt-4">
-            <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-gray-400 uppercase">Image Effects</label>
-                {hasEffects && (
-                    <button
-                        type="button"
-                        onClick={() => onChange({ opacity: 100, blur: undefined, ...NO_SHADOW })}
-                        className="flex items-center gap-1 text-[11px] text-gray-400 hover:text-gray-50 transition"
-                        title="Remove opacity, blur and shadow"
-                    >
-                        <RotateCcw size={11} />
-                        Reset
-                    </button>
-                )}
-            </div>
-
+        <Section
+            id="image-effects"
+            title="Effects"
+            action={hasEffects ? (
+                <HeaderLink
+                    onClick={() => onChange({ opacity: 100, blur: undefined, ...NO_SHADOW })}
+                    title="Remove opacity, blur and shadow"
+                    icon={<RotateCcw size={11} />}
+                >
+                    Reset
+                </HeaderLink>
+            ) : undefined}
+        >
             <SliderField label="Opacity" value={opacity} min={0} max={100} unit="%" onChange={(v) => onChange({ opacity: v })} />
             <SliderField
                 label="Blur"
@@ -47,7 +45,6 @@ export const ImageEffectsSection: React.FC<ImageEffectsSectionProps> = ({ elemen
                 unit="px"
                 onChange={(v) => onChange({ blur: v > 0 ? v : undefined })}
             />
-
             <ShadowControls
                 element={element}
                 onChange={onChange}
@@ -55,6 +52,6 @@ export const ImageEffectsSection: React.FC<ImageEffectsSectionProps> = ({ elemen
                 defaults={DEFAULT_IMAGE_SHADOW}
                 hint="The shadow follows the image's transparent areas (e.g. a cut-out logo)."
             />
-        </div>
+        </Section>
     );
 };

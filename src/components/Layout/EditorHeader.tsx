@@ -379,16 +379,29 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
 
             <Divider />
 
-            <button
-                onClick={() => setIsPlaying(!isPlaying)}
-                className={`h-8 shrink-0 inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-[12px] font-semibold transition border ${isPlaying
-                    ? 'bg-ui-50 text-ui-925 border-ui-50'
-                    : 'bg-transparent text-gray-50 border-overlay/[0.14] hover:bg-overlay/[0.06]'}`}
-                title={isPlaying ? 'Stop preview' : 'Preview animation'}
-            >
-                {isPlaying ? <Square size={12} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
-                {isSm && <span>{isPlaying ? 'Stop' : 'Preview'}</span>}
-            </button>
+            {projectId && onOpenPreview ? (
+                <button
+                    onClick={onOpenPreview}
+                    data-open-preview
+                    className="h-8 shrink-0 inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-[12px] font-semibold transition border bg-transparent text-gray-50 border-overlay/[0.14] hover:bg-overlay/[0.06]"
+                    title="Open the preview in a new window (every size plays side by side)"
+                >
+                    <Play size={13} fill="currentColor" />
+                    {isSm && <span>Preview</span>}
+                    {isSm && <ExternalLink size={11} className="opacity-60" />}
+                </button>
+            ) : (
+                <button
+                    onClick={() => setIsPlaying(!isPlaying)}
+                    className={`h-8 shrink-0 inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-[12px] font-semibold transition border ${isPlaying
+                        ? 'bg-ui-50 text-ui-925 border-ui-50'
+                        : 'bg-transparent text-gray-50 border-overlay/[0.14] hover:bg-overlay/[0.06]'}`}
+                    title={isPlaying ? 'Stop preview' : 'Preview animation'}
+                >
+                    {isPlaying ? <Square size={12} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
+                    {isSm && <span>{isPlaying ? 'Stop' : 'Preview'}</span>}
+                </button>
+            )}
 
             <div className="relative shrink-0 flex" ref={exportRef}>
                 <button

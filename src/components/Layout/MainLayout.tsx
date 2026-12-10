@@ -145,12 +145,30 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
         }
     };
 
-    /** Saves first so the preview page shows the latest edits of every size. */
+    /**
+     * Opens the preview page in its own browser window. The window is opened
+     * synchronously (inside the click) so popup blockers allow it, then pointed
+     * at the preview once the save finishes, so it shows the latest edits of
+     * every size. Falls back to navigating this tab if popups are blocked.
+     */
     const handleOpenPreview = async () => {
         const id = useDesignStore.getState().projectId;
         if (!id) return;
+        useDesignStore.getState().setIsPlaying(false);
+        const previewWindow = window.open('', `banner-preview-${id}`);
+        if (previewWindow) {
+            previewWindow.document.title = 'Preparing preview…';
+            previewWindow.document.body.style.cssText = 'margin:0;display:grid;place-items:center;height:100vh;font:13px system-ui,sans-serif;color:#888;background:#111';
+            previewWindow.document.body.textContent = 'Saving the latest changes…';
+        }
         await saveNow({ thumbnail: 'skip' });
-        navigate(`/banners/${id}/preview`);
+        const url = `${window.location.origin}${window.location.pathname}${window.location.search}#/banners/${id}/preview`;
+        if (previewWindow && !previewWindow.closed) {
+            previewWindow.location.href = url;
+            previewWindow.focus();
+        } else {
+            navigate(`/banners/${id}/preview`);
+        }
     };
 
     /** Stores the current design (all sizes + images) in the template library. */

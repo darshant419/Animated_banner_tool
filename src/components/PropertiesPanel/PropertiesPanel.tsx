@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { useDesignStore, CLICK_TAG_NAMES, type LinkClickTag } from '../../store/designStore';
+import React from 'react';
+import { useDesignStore, CLICK_TAG_NAMES, type DesignElement, type LinkClickTag } from '../../store/designStore';
 import { EASINGS, canSpin } from '../../utils/keyframes';
 import { getAnimationGroupsForTab, animationLabel, isAnimistaLoop } from '../../utils/animations';
 import {
@@ -14,10 +14,11 @@ import {
 } from '../../utils/bannerExport';
 
 import {
-    ArrowUp, ArrowDown, ChevronsUp, ChevronsDown, Copy,
+    ArrowUp, ArrowDown, ChevronsUp, ChevronsDown, Copy, Trash2,
     AlignLeft, AlignCenter, AlignRight,
     Bold, Italic, Underline, Link as LinkIcon, Sparkles, Upload, ExternalLink, RotateCcw,
-    Lock, LockOpen, Proportions, Crop, X,
+    Lock, LockOpen, Proportions, Crop, X, Maximize2, Minimize2,
+    Type, Image as ImageIcon, Square, Circle, Minus, Shapes, ScrollText, SeparatorHorizontal, Video, Code2, LayoutTemplate,
 } from 'lucide-react';
 import { uploadAndSaveAsset } from '../../services/assetService';
 import { TEXT_ANIMATIONS } from '../../utils/textAnimations';
@@ -32,6 +33,10 @@ import { openImageCrop } from '../ImageCrop/openImageCrop';
 import { AlignControls, MultiSelectionPanel } from './AlignControls';
 import { LoopCountControl } from '../Animation/LoopCountControl';
 import { IsiRichTextEditor } from '../Common/IsiRichTextEditor';
+import {
+    Badge, Button, ColorField, Field, Grid, HeaderLink, Hint, IconButton, NumberField, PanelTabs,
+    Section, Segmented, SelectField, SliderField, Switch, TextField, ToggleButton, ToggleGroup, fieldBase,
+} from './ui';
 
 /**
  * Preset options come straight from the shared Animista catalog, grouped by
@@ -56,21 +61,28 @@ const withCurrentOption = (
     return [...groups, { label: 'Current', options: [{ value: current, label: animationLabel(current) }] }];
 };
 
+const presetOptions = (groups: Array<{ label: string; options: Array<{ value: string; label: string }> }>) =>
+    groups.map((group) => (
+        <optgroup key={group.label} label={group.label}>
+            {group.options.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+            ))}
+        </optgroup>
+    ));
+
 /**
  * Click-tag binding picker, shared by the element link and the ISI sub-links.
  * `auto` lets the exporter hand out the next free `clickTagN`.
  */
 const ClickTagSelect: React.FC<{
+    label?: string;
     value?: LinkClickTag;
     onChange: (value: LinkClickTag | undefined) => void;
-}> = ({ value, onChange }) => (
-    <select
+}> = ({ label, value, onChange }) => (
+    <SelectField
+        label={label}
         value={value || 'auto'}
-        onChange={(e) => {
-            const next = e.target.value as LinkClickTag;
-            onChange(next === 'auto' ? undefined : next);
-        }}
-        className="w-full border border-ui-600 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
+        onChange={(v) => onChange(v === 'auto' ? undefined : (v as LinkClickTag))}
         title="Which clickTag variable the exported banner uses for this link"
     >
         <option value="auto">Auto (next free)</option>
@@ -78,7 +90,104 @@ const ClickTagSelect: React.FC<{
             <option key={name} value={name}>{name}</option>
         ))}
         <option value="none">Direct URL (no click tag)</option>
-    </select>
+    </SelectField>
+);
+
+const openStudio = (tab: string) => window.dispatchEvent(new CustomEvent('open-animation-studio', { detail: { tab } }));
+
+const TYPE_INFO: Record<string, { label: string; icon: React.ReactNode }> = {
+    text: { label: 'Text', icon: <Type size={15} /> },
+    image: { label: 'Image', icon: <ImageIcon size={15} /> },
+    rect: { label: 'Rectangle', icon: <Square size={15} /> },
+    circle: { label: 'Circle', icon: <Circle size={15} /> },
+    line: { label: 'Line', icon: <Minus size={15} /> },
+    shape: { label: 'Shape', icon: <Shapes size={15} /> },
+    isiScroll: { label: 'ISI', icon: <ScrollText size={15} /> },
+    piStrip: { label: 'PI strip', icon: <SeparatorHorizontal size={15} /> },
+    video: { label: 'Video', icon: <Video size={15} /> },
+    html: { label: 'HTML', icon: <Code2 size={15} /> },
+};
+
+const PIVOTS = [
+    { id: '0% 0%', desc: 'Top-left' },
+    { id: '50% 0%', desc: 'Top' },
+    { id: '100% 0%', desc: 'Top-right' },
+    { id: '0% 50%', desc: 'Left' },
+    { id: '50% 50%', desc: 'Center' },
+    { id: '100% 50%', desc: 'Right' },
+    { id: '0% 100%', desc: 'Bottom-left' },
+    { id: '50% 100%', desc: 'Bottom' },
+    { id: '100% 100%', desc: 'Bottom-right' },
+];
+
+const ARTBOARD_SIZES = [
+    { label: 'Medium Rectangle', w: 300, h: 250 },
+    { label: 'Leaderboard', w: 728, h: 90 },
+    { label: 'Wide Skyscraper', w: 160, h: 600 },
+    { label: 'Half Page', w: 300, h: 600 },
+    { label: 'Billboard', w: 970, h: 250 },
+    { label: 'Large Rectangle', w: 336, h: 280 },
+    { label: 'Square', w: 250, h: 250 },
+    { label: 'Mobile Leaderboard', w: 320, h: 50 },
+    { label: 'Mobile Banner', w: 320, h: 100 },
+    { label: 'Skyscraper', w: 120, h: 600 },
+];
+
+const ISI_FONTS = [
+    { value: 'Arial, Helvetica, sans-serif', label: 'Sans Serif (System)' },
+    { value: "'Times New Roman', serif", label: 'Times New Roman' },
+    { value: "'Courier New', monospace", label: 'Courier New' },
+    { value: 'Georgia, serif', label: 'Georgia' },
+    { value: 'Verdana, sans-serif', label: 'Verdana' },
+    { value: "'Trebuchet MS', sans-serif", label: 'Trebuchet MS' },
+    { value: "'Lucida Sans', sans-serif", label: 'Lucida Sans' },
+    { value: 'Tahoma, sans-serif', label: 'Tahoma' },
+    { value: 'Impact, sans-serif', label: 'Impact' },
+    { value: "'Comic Sans MS', cursive", label: 'Comic Sans MS' },
+];
+
+const TEXT_FONTS = ['Arial', 'Times New Roman', 'Courier New', 'Verdana', 'Georgia', 'Impact', 'Comic Sans MS'];
+
+type Tab = 'design' | 'animate' | 'link';
+
+/** A file picker styled as a button. */
+const UploadButton: React.FC<{ label: string; onFile: (file: File) => void }> = ({ label, onFile }) => (
+    <label className="h-8 px-3 inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-medium bg-overlay/[0.06] text-gray-200 hover:bg-overlay/[0.1] hover:text-gray-50 border border-ui-600 cursor-pointer transition shrink-0">
+        <Upload size={13} />
+        <span>{label}</span>
+        <input
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onFile(file);
+                e.target.value = '';
+            }}
+        />
+    </label>
+);
+
+/** Four side values (top, right, bottom, left) in one row. */
+const SidesField: React.FC<{
+    values: Array<number | undefined>;
+    placeholders?: string[];
+    onChange: (index: number, value: number | undefined) => void;
+}> = ({ values, placeholders, onChange }) => (
+    <Grid cols={4}>
+        {['T', 'R', 'B', 'L'].map((side, i) => (
+            <NumberField
+                key={side}
+                prefix={side}
+                aria-label={['Top', 'Right', 'Bottom', 'Left'][i]}
+                min={0}
+                allowEmpty
+                value={values[i]}
+                placeholder={placeholders?.[i] ?? 'Auto'}
+                onChange={(v) => onChange(i, v)}
+            />
+        ))}
+    </Grid>
 );
 
 export const PropertiesPanel: React.FC = () => {
@@ -93,6 +202,7 @@ export const PropertiesPanel: React.FC = () => {
         removeKeyframe,
         reorderElement,
         duplicateElement,
+        removeElement,
         canvasWidth,
         canvasHeight,
         canvasBackground,
@@ -114,6 +224,7 @@ export const PropertiesPanel: React.FC = () => {
         projectId,
     } = useDesignStore();
 
+    const [tab, setTab] = React.useState<Tab>('design');
     const [isiPaddingExpanded, setIsiPaddingExpanded] = React.useState(false);
     const [isiMarginExpanded, setIsiMarginExpanded] = React.useState(false);
 
@@ -143,10 +254,7 @@ export const PropertiesPanel: React.FC = () => {
     // Anchors inside the selected ISI element's rich text, so each one can be
     // given its own click tag. Parsed by the same function the exporter uses, so
     // the numbering in this list always matches the exported anchors.
-    const isiAnchors = useMemo(
-        () => (selectedElement?.type === 'isiScroll' ? collectIsiTextAnchors(selectedElement.isiText) : []),
-        [selectedElement],
-    );
+    const isiAnchors = selectedElement?.type === 'isiScroll' ? collectIsiTextAnchors(selectedElement.isiText) : [];
 
     /**
      * Binds one ISI section link to a click tag. `undefined` clears the entry so
@@ -163,30 +271,22 @@ export const PropertiesPanel: React.FC = () => {
         });
     };
 
-    // Per-side padding inputs for the standalone PI strip. `pad` is the matching
-    // key on `piStrip`, used to show the effective default when a field is empty.
-    const PI_PAD_FIELDS: Array<{
-        key: 'piPaddingTop' | 'piPaddingRight' | 'piPaddingBottom' | 'piPaddingLeft';
-        pad: 'paddingTop' | 'paddingRight' | 'paddingBottom' | 'paddingLeft';
-        label: string;
-    }> = [
-        { key: 'piPaddingTop', pad: 'paddingTop', label: 'Pad Top' },
-        { key: 'piPaddingRight', pad: 'paddingRight', label: 'Pad Right' },
-        { key: 'piPaddingBottom', pad: 'paddingBottom', label: 'Pad Bottom' },
-        { key: 'piPaddingLeft', pad: 'paddingLeft', label: 'Pad Left' },
-    ];
-
     const selectedKf =
         selectedElement && selectedKeyframe && selectedKeyframe.elementId === selectedElement.id
             ? selectedElement.anim?.keyframes.find(k => k.id === selectedKeyframe.keyframeId) || null
             : null;
 
-    // This handleChange is for properties of a selected element
-    const handleChange = (key: string, value: string | number | boolean | number[] | undefined) => {
-        if (selectedElement) { // Ensure an element is selected before updating its properties
-            updateElement(selectedElement.id, { [key]: value });
-        }
+    // Picking a keyframe diamond on the timeline brings up its values.
+    const selectedKfId = selectedKf?.id;
+    React.useEffect(() => {
+        if (selectedKfId) setTab('animate');
+    }, [selectedKfId]);
+
+    // Updates the selected element.
+    const update = (patch: Partial<DesignElement>) => {
+        if (selectedElement) updateElement(selectedElement.id, patch);
     };
+    const handleChange = (key: keyof DesignElement, value: unknown) => update({ [key]: value } as Partial<DesignElement>);
 
     // Canonical entrance/exit/loop values, read the same way the Animation Studio
     // reads them so a preset picked in either surface shows up selected in the other.
@@ -209,209 +309,152 @@ export const PropertiesPanel: React.FC = () => {
     const hasEntrance = entranceValue !== 'none';
     const hasExit = exitValue !== 'none';
 
+    const uploadTo = async (file: File, apply: (url: string) => void, what: string) => {
+        try {
+            // Stored in this banner's own image folder.
+            const res = await uploadAndSaveAsset(file, undefined, projectId || undefined);
+            apply(res.downloadUrl);
+        } catch (err) {
+            console.error(`Failed to upload ${what}:`, err);
+        }
+    };
+
     // 2+ elements selected: alignment / group actions instead of one element's properties.
     if (selectedIds.length >= 2) return <MultiSelectionPanel />;
 
+    /* ============================================================ banner */
     if (!selectedElement) {
+        const areaCount = linkSources.length + (bannerClickTagActive ? 1 : 0);
         return (
-            <div className="w-80 bg-ui-850 border-l border-ui-600 p-6 overflow-y-auto overflow-x-hidden z-10">
-                <h2 className="text-xl font-bold mb-6">Canvas Settings</h2>
-                <div className="space-y-6">
-                    <div>
-                        <label className="text-xs font-medium text-gray-400 uppercase block mb-3">Background</label>
-                        {/* Color and image on separate rows: side by side they don't fit the panel. */}
-                        <div className="space-y-4">
-                            <div>
-                                <label className="text-xs text-gray-400 mb-1 block">Color</label>
-                                <div className="flex items-center gap-2">
-                                    <input
-                                        type="color"
-                                        value={canvasBackground}
-                                        onChange={(e) => setCanvasBackground(e.target.value)}
-                                        className="h-10 w-10 rounded border border-ui-600 cursor-pointer"
-                                    />
-                                    <span className="text-xs text-gray-400">{canvasBackground.toUpperCase()}</span>
-                                </div>
-                            </div>
-                            <div>
-                                <label className="text-xs text-gray-400 mb-1 block">Background Image</label>
-                                <div className="flex gap-1.5 min-w-0">
-                                    <input
-                                        type="text"
-                                        placeholder="https://..."
-                                        value={canvasBackgroundImage || ''}
-                                        onChange={(e) => setCanvasBackgroundImage(e.target.value || undefined)}
-                                        className="flex-1 min-w-0 border border-ui-600 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                    <label className="px-2 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-medium rounded border border-red-500/30 cursor-pointer transition flex items-center gap-1 shrink-0">
-                                        <Upload size={12} />
-                                        <span>Upload</span>
-                                        <input
-                                            type="file"
-                                            accept="image/*"
-                                            className="hidden"
-                                            onChange={async (e) => {
-                                                const file = e.target.files?.[0];
-                                                if (!file) return;
-                                                try {
-                                                    // Stored in this banner's own image folder.
-                                                    const res = await uploadAndSaveAsset(file, undefined, projectId || undefined);
-                                                    setCanvasBackgroundImage(res.downloadUrl);
-                                                } catch (err) {
-                                                    console.error('Failed to upload bg image:', err);
-                                                }
-                                                e.target.value = '';
-                                            }}
-                                        />
-                                    </label>
-                                </div>
-                            </div>
+            <aside data-properties-panel className="w-72 sm:w-80 bg-ui-850 border-l border-ui-600 flex flex-col min-h-0 z-10">
+                <header className="px-4 pt-4 pb-3 border-b border-ui-700/70 shrink-0">
+                    <div className="flex items-center gap-2.5">
+                        <span className="w-8 h-8 rounded-lg bg-overlay/[0.06] text-gray-300 flex items-center justify-center shrink-0">
+                            <LayoutTemplate size={15} />
+                        </span>
+                        <div className="min-w-0">
+                            <h2 className="text-[13px] font-semibold text-gray-50">Banner</h2>
+                            <p className="text-[11px] text-gray-500 tabular-nums">{canvasWidth} × {canvasHeight} px · {totalDuration}s{loop ? ' · loops' : ''}</p>
                         </div>
                     </div>
+                </header>
+                <div className="flex-1 overflow-y-auto overflow-x-hidden">
+                    <Section id="banner-background" title="Background">
+                        <ColorField label="Color" aria-label="Background color" value={canvasBackground} onChange={setCanvasBackground} />
+                        <TextField
+                            label="Image"
+                            value={canvasBackgroundImage || ''}
+                            placeholder="https://…"
+                            onChange={(v) => setCanvasBackgroundImage(v || undefined)}
+                            trailing={<UploadButton label="Upload" onFile={(f) => uploadTo(f, setCanvasBackgroundImage, 'bg image')} />}
+                        />
+                    </Section>
 
-                    <div className="border-t border-ui-700 pt-6">
-                        <label className="text-xs font-medium text-gray-400 uppercase block mb-3">Canvas Size</label>
-                        <div className="grid grid-cols-2 gap-3">
-                            <div>
-                                <label className="text-xs text-gray-400 mb-1 block">Width</label>
-                                <div className="px-3 py-2 bg-ui-800 rounded text-sm text-gray-400 border border-ui-700 font-medium">
-                                    {canvasWidth}px
-                                </div>
-                            </div>
-                            <div>
-                                <label className="text-xs text-gray-400 mb-1 block">Height</label>
-                                <div className="px-3 py-2 bg-ui-800 rounded text-sm text-gray-400 border border-ui-700 font-medium">
-                                    {canvasHeight}px
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                    <Section id="banner-timeline" title="Timeline">
+                        <Grid>
+                            <NumberField
+                                label="Duration"
+                                min={0.5}
+                                step={0.5}
+                                suffix="s"
+                                value={totalDuration}
+                                onChange={(v) => { if (v !== undefined) useDesignStore.getState().setTotalDuration(v || 1); }}
+                            />
+                            <Field label="Playback">
+                                <Segmented<'loop' | 'once'>
+                                    ariaLabel="Playback"
+                                    value={loop ? 'loop' : 'once'}
+                                    onChange={(v) => setLoop(v === 'loop')}
+                                    options={[{ value: 'loop', label: 'Loop' }, { value: 'once', label: 'Once' }]}
+                                />
+                            </Field>
+                        </Grid>
+                    </Section>
 
-                    <div className="border-t border-ui-700 pt-6">
-                        <label className="text-xs font-medium text-gray-400 uppercase block mb-3">Artboards (Sizes)</label>
-                        <div className="space-y-2">
-                            {artboards.map((ab) => (
-                                <div
-                                    key={ab.id}
-                                    className={`flex items-center justify-between px-3 py-2 rounded-lg border text-sm ${activeArtboardId === ab.id ? 'border-red-500 bg-red-500/10 text-red-400' : 'border-ui-700 bg-ui-800 text-gray-400'
-                                        }`}
-                                >
-                                    <button className="flex-1 text-left" onClick={() => setActiveArtboard(ab.id)}>
-                                        <span className="font-medium">{ab.label}</span>
-                                        <span className="text-xs text-gray-400 ml-2">{ab.width}×{ab.height}</span>
-                                    </button>
-                                    <button
-                                        onClick={() => removeArtboard(ab.id)}
-                                        disabled={artboards.length <= 1}
-                                        className="text-gray-400 hover:text-red-500 disabled:opacity-30 px-1"
-                                        title="Remove size"
+                    <Section id="banner-sizes" title="Sizes" action={<Badge>{artboards.length}</Badge>}>
+                        <div className="space-y-1">
+                            {artboards.map((ab) => {
+                                const active = activeArtboardId === ab.id;
+                                return (
+                                    <div
+                                        key={ab.id}
+                                        className={`group flex items-center h-9 pl-3 pr-1 rounded-lg text-xs transition ${active ? 'bg-red-500/10 text-red-300 ring-1 ring-red-500/40' : 'bg-ui-800 text-gray-300 hover:bg-ui-750'}`}
                                     >
-                                        ×
-                                    </button>
-                                </div>
-                            ))}
-                            <div className="flex items-center gap-2 pt-1">
-                                <select
-                                    className="flex-1 border border-ui-600 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    onChange={(e) => {
-                                        const [w, h] = e.target.value.split('x').map(Number);
-                                        if (w && h) addArtboard(w, h);
-                                        e.target.value = '';
-                                    }}
-                                    value=""
-                                >
-                                    <option value="" disabled>Add a common size…</option>
-                                    {[
-                                        { label: 'Medium Rectangle', w: 300, h: 250 },
-                                        { label: 'Leaderboard', w: 728, h: 90 },
-                                        { label: 'Wide Skyscraper', w: 160, h: 600 },
-                                        { label: 'Half Page', w: 300, h: 600 },
-                                        { label: 'Billboard', w: 970, h: 250 },
-                                        { label: 'Large Rectangle', w: 336, h: 280 },
-                                        { label: 'Square', w: 250, h: 250 },
-                                        { label: 'Mobile Leaderboard', w: 320, h: 50 },
-                                        { label: 'Mobile Banner', w: 320, h: 100 },
-                                        { label: 'Skyscraper', w: 120, h: 600 },
-                                    ].map((s) => (
-                                        <option key={`${s.w}x${s.h}`} value={`${s.w}x${s.h}`}>
-                                            {s.label} · {s.w}×{s.h}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
+                                        <button className="flex-1 min-w-0 flex items-center gap-2 text-left" onClick={() => setActiveArtboard(ab.id)}>
+                                            <span className="font-medium truncate">{ab.label}</span>
+                                            {ab.label.replace(/\s/g, '').replace('×', 'x') !== `${ab.width}x${ab.height}` && (
+                                                <span className="text-[11px] text-gray-500 tabular-nums">{ab.width}×{ab.height}</span>
+                                            )}
+                                        </button>
+                                        <IconButton onClick={() => removeArtboard(ab.id)} disabled={artboards.length <= 1} title="Remove size">
+                                            <X size={13} />
+                                        </IconButton>
+                                    </div>
+                                );
+                            })}
                         </div>
-                    </div>
+                        <SelectField
+                            value=""
+                            onChange={(v) => {
+                                const [w, h] = v.split('x').map(Number);
+                                if (w && h) addArtboard(w, h);
+                            }}
+                            title="Add a common size"
+                        >
+                            <option value="" disabled>+ Add a common size…</option>
+                            {ARTBOARD_SIZES.map((s) => (
+                                <option key={`${s.w}x${s.h}`} value={`${s.w}x${s.h}`}>{s.label} · {s.w}×{s.h}</option>
+                            ))}
+                        </SelectField>
+                    </Section>
 
                     {/* Banner-level click tag — The Brief-style switch + URL + target */}
-                    <div className="border-t border-ui-700 pt-6">
-                        <div className="flex items-center justify-between mb-3">
-                            <label className="text-xs font-medium text-gray-400 uppercase">Banner Click Tag</label>
-                            <label className="flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer select-none">
-                                <input
-                                    type="checkbox"
-                                    checked={useAsClickTag}
-                                    onChange={(e) => setClickTag({ useAsClickTag: e.target.checked })}
-                                    className="rounded border-ui-550 text-red-500 focus:ring-red-500"
-                                />
-                                Use as click tag
-                            </label>
-                        </div>
-                        <label className="text-xs text-gray-400 mb-1 block">Click-through URL</label>
-                        <input
-                            type="text"
+                    <Section
+                        id="banner-click"
+                        title="Banner click tag"
+                        action={<Switch checked={useAsClickTag} label="Use as click tag" onChange={(c) => setClickTag({ useAsClickTag: c })} />}
+                    >
+                        <TextField
+                            label="Click-through URL"
                             value={clickTagUrl || ''}
-                            onChange={(e) => setClickTag({ clickTagUrl: e.target.value })}
+                            onChange={(v) => setClickTag({ clickTagUrl: v })}
                             placeholder="https://www.example.com/landing"
                             disabled={!useAsClickTag}
-                            className="w-full border border-ui-600 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100 placeholder:text-gray-600 disabled:opacity-40 mb-2"
                         />
-                        <label className="text-xs text-gray-400 mb-1 block">Open URL in</label>
-                        <select
-                            value={clickTagTarget}
-                            onChange={(e) => setClickTag({ clickTagTarget: e.target.value === '_self' ? '_self' : '_blank' })}
-                            disabled={!useAsClickTag}
-                            className="w-full border border-ui-600 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100 disabled:opacity-40"
-                        >
-                            <option value="_blank">New tab</option>
-                            <option value="_self">Same window</option>
-                        </select>
-                        <p className="text-[10px] text-gray-500 leading-relaxed mt-2">
+                        <Field label="Open in">
+                            <Segmented<'_blank' | '_self'>
+                                ariaLabel="Open URL in"
+                                value={clickTagTarget === '_self' ? '_self' : '_blank'}
+                                onChange={(v) => setClickTag({ clickTagTarget: v })}
+                                options={[{ value: '_blank', label: 'New tab' }, { value: '_self', label: 'Same window' }]}
+                            />
+                        </Field>
+                        <Hint>
                             The whole banner becomes clickable and the export declares{' '}
-                            <span className="font-mono text-gray-400">window.clickTag</span>. Ad platforms can override it
-                            at serve time (<span className="font-mono text-gray-400">?clickTag=…</span>); element links keep
-                            their own click tags.
-                        </p>
-                    </div>
+                            <span className="font-mono text-gray-400">window.clickTag</span>. Element links keep their own click tags.
+                        </Hint>
+                    </Section>
 
                     {/* Click tags & links on this size */}
-                    <div className="border-t border-ui-700 pt-6">
-                        <div className="flex items-center justify-between mb-3">
-                            <label className="text-xs font-medium text-gray-400 uppercase">Click Tags & Links</label>
-                            <span className="text-[10px] text-gray-500">
-                                {linkSources.length + (bannerClickTagActive ? 1 : 0)} clickable area{linkSources.length + (bannerClickTagActive ? 1 : 0) === 1 ? '' : 's'}
-                            </span>
-                        </div>
-
-                        {linkSources.length === 0 && !bannerClickTagActive ? (
-                            <p className="text-[11px] text-gray-500 leading-relaxed">
-                                Select an element, then set its <span className="text-gray-300">Link URL</span> under
-                                “Click Tag / Link” to make that exact area of the banner clickable.
-                            </p>
+                    <Section id="banner-links" title="Click areas" action={<Badge>{areaCount}</Badge>}>
+                        {areaCount === 0 ? (
+                            <Hint>
+                                Select an element and paste a URL in its <span className="text-gray-300">Link</span> tab to make that
+                                part of the banner clickable.
+                            </Hint>
                         ) : (
                             <ul className="space-y-1.5">
                                 {bannerClickTagActive && (
-                                    <li>
-                                        <div className="w-full px-2.5 py-2 rounded-lg bg-ui-800 border border-ui-700">
-                                            <span className="flex items-center gap-1.5">
-                                                <LinkIcon size={11} className="text-emerald-400 shrink-0" />
-                                                <span className="text-[11px] text-gray-100 truncate">Whole banner</span>
-                                                <span className="ml-auto text-[9px] uppercase tracking-wide text-gray-500 shrink-0">banner</span>
-                                            </span>
-                                            <span className="block text-[10px] text-gray-400 truncate mt-0.5" title={bannerClickTagUrl}>{bannerClickTagUrl}</span>
-                                            <span className="block text-[9px] text-gray-500 mt-0.5 font-mono">
-                                                window.clickTag · {clickTagTarget === '_self' ? 'same window' : 'new tab'}
-                                            </span>
-                                        </div>
+                                    <li className="px-3 py-2 rounded-lg bg-ui-800">
+                                        <span className="flex items-center gap-1.5">
+                                            <LinkIcon size={11} className="text-emerald-400 shrink-0" />
+                                            <span className="text-[12px] text-gray-100 truncate">Whole banner</span>
+                                            <span className="ml-auto"><Badge>banner</Badge></span>
+                                        </span>
+                                        <span className="block text-[11px] text-gray-400 truncate mt-0.5" title={bannerClickTagUrl}>{bannerClickTagUrl}</span>
+                                        <span className="block text-[10px] text-gray-500 mt-0.5 font-mono">
+                                            window.clickTag · {clickTagTarget === '_self' ? 'same window' : 'new tab'}
+                                        </span>
                                     </li>
                                 )}
                                 {linkSources.map((source) => {
@@ -419,27 +462,27 @@ export const PropertiesPanel: React.FC = () => {
                                     const assignment = linkPlan.byElementSlot[linkKey(source.elementId, source.slot, source.index)];
                                     const slotLabel = source.slot === 'box'
                                         ? 'element'
-                                        : source.slot === 'isiLogo' ? 'ISI logo' : 'ISI section link';
+                                        : source.slot === 'isiLogo' ? 'ISI logo' : 'ISI link';
                                     return (
                                         <li key={linkKey(source.elementId, source.slot, source.index)}>
                                             <button
                                                 onClick={() => selectElement(source.elementId)}
-                                                className="w-full text-left px-2.5 py-2 rounded-lg bg-ui-800 border border-ui-700 hover:border-red-500/50 transition"
+                                                className="w-full text-left px-3 py-2 rounded-lg bg-ui-800 hover:bg-ui-750 ring-1 ring-transparent hover:ring-red-500/40 transition"
                                                 title="Select this area on the canvas"
                                             >
                                                 <span className="flex items-center gap-1.5">
                                                     <LinkIcon size={11} className="text-emerald-400 shrink-0" />
-                                                    <span className="text-[11px] text-gray-100 truncate">
+                                                    <span className="text-[12px] text-gray-100 truncate">
                                                         {owner?.name || (owner ? owner.type : source.elementId)}
                                                     </span>
-                                                    <span className="ml-auto text-[9px] uppercase tracking-wide text-gray-500 shrink-0">{slotLabel}</span>
+                                                    <span className="ml-auto"><Badge>{slotLabel}</Badge></span>
                                                 </span>
-                                                <span className="block text-[10px] text-gray-400 truncate mt-0.5" title={source.url}>{source.url}</span>
+                                                <span className="block text-[11px] text-gray-400 truncate mt-0.5" title={source.url}>{source.url}</span>
                                                 <span className="block text-[10px] mt-0.5">
                                                     {assignment?.name
                                                         ? <span className="text-emerald-400 font-mono">window.{assignment.name}</span>
                                                         : <span className="text-gray-500">direct href</span>}
-                                                    <span className="text-gray-600"> · {source.target === '_self' ? 'same window' : 'new tab'}</span>
+                                                    <span className="text-gray-500"> · {source.target === '_self' ? 'same window' : 'new tab'}</span>
                                                 </span>
                                             </button>
                                         </li>
@@ -447,1889 +490,821 @@ export const PropertiesPanel: React.FC = () => {
                                 })}
                             </ul>
                         )}
-
-                        <p className="text-[10px] text-gray-500 mt-3 leading-relaxed">
-                            The export declares <span className="font-mono text-gray-400">var clickTag1…3</span> and puts a
-                            transparent anchor over every area above — the standard clickTag setup for ad platforms.
-                        </p>
-                    </div>
-
-                    <div className="border-t border-ui-700 pt-6">
-                        <label className="text-xs font-medium text-gray-400 uppercase block mb-3">Animation Timeline</label>
-                        <div className="grid grid-cols-2 gap-3">
-                            <div>
-                                <label className="text-xs text-gray-400 mb-1 block">Duration (s)</label>
-                                <input
-                                    type="number"
-                                    min="0.5"
-                                    step="0.5"
-                                    value={totalDuration}
-                                    onChange={(e) => { const { setTotalDuration } = useDesignStore.getState(); setTotalDuration(parseFloat(e.target.value) || 1); }}
-                                    className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                />
-                            </div>
-                            <div className="flex items-end pb-2">
-                                <label className="flex items-center gap-2 text-xs text-gray-400">
-                                    <input
-                                        type="checkbox"
-                                        checked={loop}
-                                        onChange={(e) => setLoop(e.target.checked)}
-                                        className="rounded border-ui-550 text-red-500 focus:ring-red-500"
-                                    />
-                                    Loop
-                                </label>
-                            </div>
-                        </div>
-                    </div>
+                        <Hint>
+                            The export declares <span className="font-mono text-gray-400">var clickTag1…3</span> and puts a transparent
+                            link over every area above, the standard setup for ad platforms.
+                        </Hint>
+                    </Section>
                 </div>
-            </div>
+            </aside>
         );
     }
 
+    /* =========================================================== element */
+    const el = selectedElement;
+    const info = TYPE_INFO[el.type] || { label: el.type, icon: <Shapes size={15} /> };
+    const defaultName = `${info.label} ${el.id.slice(-4)}`;
+    const isText = el.type === 'text';
+    const isImage = el.type === 'image';
+    const isIsi = el.type === 'isiScroll';
+    const isPi = el.type === 'piStrip';
+    const hasLink = Boolean(el.linkUrl) || (isIsi && (Boolean(el.isiLogoLink) || isiAnchors.length > 0));
+    const hasMotion = hasEntrance || hasExit || isLoopMain || Boolean(el.anim?.keyframes?.length) || Boolean(el.textAnimation) || Boolean(el.spin);
 
-
-return (
-    <div className="w-72 sm:w-80 bg-ui-850 border-l border-ui-600 flex flex-col overflow-y-auto overflow-x-hidden z-10">
-        <div className="p-4 border-b border-ui-700">
-            <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-gray-100">Properties</h2>
-                <span className="text-[10px] uppercase tracking-wide text-gray-400 font-medium">
-                    {selectedElement.type}
-                </span>
-            </div>
-            <input
-                type="text"
-                value={selectedElement.name || ''}
-                placeholder={selectedElement.type}
-                onChange={(e) => handleChange('name', e.target.value || undefined)}
-                className="mt-2 w-full border border-ui-600 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-            />
-        </div>
-
-        <div className="p-4 space-y-6">
-            <AlignControls count={1} />
-
-            {/* Layer Management */}
-            <div className="space-y-3">
-                <label className="text-xs font-medium text-gray-400 uppercase">Layering</label>
-                    <div className="flex gap-2">
-                        <button onClick={() => reorderElement(selectedElement.id, 'up')} className="p-2 hover:bg-ui-650 rounded" title="Bring Forward"><ArrowUp size={16} /></button>
-                        <button onClick={() => reorderElement(selectedElement.id, 'down')} className="p-2 hover:bg-ui-650 rounded" title="Send Backward"><ArrowDown size={16} /></button>
-                        <button onClick={() => reorderElement(selectedElement.id, 'top')} className="p-2 hover:bg-ui-650 rounded" title="Bring to Front"><ChevronsUp size={16} /></button>
-                        <button onClick={() => reorderElement(selectedElement.id, 'bottom')} className="p-2 hover:bg-ui-650 rounded" title="Send to Back"><ChevronsDown size={16} /></button>
-                        <button
-                            onClick={() => duplicateElement(selectedElement.id)}
-                            className="ml-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-red-600 text-xs font-medium text-white hover:bg-red-700 shadow-sm transition"
-                            title="Duplicate (Ctrl + D)"
-                        >
-                            <Copy size={13} /> Duplicate
-                        </button>
-                    </div>
+    /* ----------------------------------------------------- design tab */
+    const designTab = (
+        <>
+            <Section id="arrange" title="Arrange">
+                <AlignControls count={1} />
+                <div className="flex items-center gap-1">
+                    <span className="text-[11px] text-gray-400 mr-auto">Layer order</span>
+                    <IconButton onClick={() => reorderElement(el.id, 'top')} title="Bring to front"><ChevronsUp size={15} /></IconButton>
+                    <IconButton onClick={() => reorderElement(el.id, 'up')} title="Bring forward"><ArrowUp size={15} /></IconButton>
+                    <IconButton onClick={() => reorderElement(el.id, 'down')} title="Send backward"><ArrowDown size={15} /></IconButton>
+                    <IconButton onClick={() => reorderElement(el.id, 'bottom')} title="Send to back"><ChevronsDown size={15} /></IconButton>
                 </div>
+            </Section>
 
-                {/* Click Tag / Link — the element's box becomes the clickable area */}
-                <div className="space-y-3 border-t border-ui-700 pt-4">
-                    <div className="flex items-center justify-between">
-                        <label className="text-xs font-medium text-gray-400 uppercase">Click Tag / Link</label>
-                        {boxAssignment?.name && (
-                            <span className="text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 rounded">
-                                window.{boxAssignment.name}
-                            </span>
-                        )}
-                    </div>
-
-                    {selectedElement.type === 'isiScroll' ? (
-                        <p className="text-[11px] text-gray-500 leading-relaxed">
-                            The ISI tray is not a click area (it would block its own scrolling). Use the
-                            <span className="text-gray-300"> header strip</span> and
-                            <span className="text-gray-300"> logo</span> links under “ISI Content” below, or any
-                            <span className="text-gray-300"> &lt;a href&gt;</span> inside the ISI HTML.
-                        </p>
-                    ) : (
-                        <>
-                            <div>
-                                <label className="text-[11px] text-gray-400 mb-1 block">Link URL</label>
-                                <div className="flex gap-1.5">
-                                    <input
-                                        type="text"
-                                        value={selectedElement.linkUrl || ''}
-                                        onChange={(e) => handleChange('linkUrl', e.target.value || undefined)}
-                                        placeholder="https://www.example.com/landing-page"
-                                        className="flex-1 border border-ui-600 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                    <button
-                                        onClick={() => {
-                                            const url = normalizeLinkUrl(selectedElement.linkUrl);
-                                            if (isSafeLinkUrl(url)) window.open(url, '_blank', 'noopener,noreferrer');
-                                        }}
-                                        disabled={!isSafeLinkUrl(normalizeLinkUrl(selectedElement.linkUrl))}
-                                        className="px-2 py-1.5 rounded border border-ui-600 text-gray-300 hover:text-gray-50 hover:border-red-500/60 transition disabled:opacity-30 disabled:hover:border-ui-600"
-                                        title="Test this link in a new tab"
-                                    >
-                                        <ExternalLink size={12} />
-                                    </button>
-                                </div>
-                                {selectedElement.linkUrl && !isSafeLinkUrl(normalizeLinkUrl(selectedElement.linkUrl)) && (
-                                    <p className="text-[10px] text-red-400 mt-1">
-                                        Only http(s), mailto, tel or relative links are exported.
-                                    </p>
-                                )}
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="text-[11px] text-gray-400 mb-1 block">Open in</label>
-                                    <select
-                                        value={selectedElement.linkTarget || '_blank'}
-                                        onChange={(e) => handleChange('linkTarget', e.target.value)}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    >
-                                        <option value="_blank">New tab</option>
-                                        <option value="_self">Same window</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label className="text-[11px] text-gray-400 mb-1 block">Click tag</label>
-                                    <ClickTagSelect
-                                        value={selectedElement.linkClickTag}
-                                        onChange={(value) => handleChange('linkClickTag', value)}
-                                    />
-                                </div>
-                            </div>
-
-                            <p className="text-[10px] text-gray-500 leading-relaxed">
-                                {boxAssignment
-                                    ? <>Exports as a transparent hotspot over this element’s box{boxAssignment.name ? <> driven by <span className="text-gray-300 font-mono">window.{boxAssignment.name}</span></> : <> with a direct <span className="text-gray-300 font-mono">href</span></>}.</>
-                                    : 'Paste a URL to make this element’s exact position on the banner clickable.'}
-                            </p>
-                        </>
-                    )}
-                </div>
-
-                {/* Keyframe Editor */}
-                <div className="space-y-3 border-t border-ui-700 pt-4">
-                    <div className="flex items-center justify-between">
-                        <label className="text-xs font-medium text-gray-400 uppercase">Keyframe</label>
-                        {selectedKf && (
-                            <button
-                                onClick={() => removeKeyframe(selectedElement.id, selectedKf.id)}
-                                className="text-[10px] text-red-500 hover:text-red-600 font-medium"
-                            >
-                                Delete
-                            </button>
-                        )}
-                    </div>
-                    {selectedKf ? (
-                        <div className="space-y-3">
-                            <div>
-                                <label className="text-xs text-gray-400 mb-1 block">Time (s)</label>
-                                <input
-                                    type="number"
-                                    step="0.1"
-                                    min="0"
-                                    value={Math.round(selectedKf.time * 100) / 100}
-                                    onChange={(e) => updateKeyframe(selectedElement.id, selectedKf.id, { time: Number(e.target.value) })}
-                                    className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                />
-                            </div>
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">X</label>
-                                    <input
-                                        type="number"
-                                        value={selectedKf.x ?? ''}
-                                        onChange={(e) => updateKeyframe(selectedElement.id, selectedKf.id, { x: e.target.value === '' ? undefined : Number(e.target.value) })}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Y</label>
-                                    <input
-                                        type="number"
-                                        value={selectedKf.y ?? ''}
-                                        onChange={(e) => updateKeyframe(selectedElement.id, selectedKf.id, { y: e.target.value === '' ? undefined : Number(e.target.value) })}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                            </div>
-                            <div>
-                                <div className="flex justify-between mb-1">
-                                    <label className="text-xs text-gray-400 block">Opacity</label>
-                                    <span className="text-xs text-gray-400">{selectedKf.opacity ?? 100}%</span>
-                                </div>
-                                <input
-                                    type="range"
-                                    min="0"
-                                    max="100"
-                                    value={selectedKf.opacity ?? 100}
-                                    onChange={(e) => updateKeyframe(selectedElement.id, selectedKf.id, { opacity: Number(e.target.value) })}
-                                    className="w-full h-1.5 bg-ui-650 rounded-lg appearance-none cursor-pointer accent-blue-600"
-                                />
-                            </div>
-                            <div className="grid grid-cols-3 gap-2">
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Rotation</label>
-                                    <input
-                                        type="number"
-                                        value={selectedKf.rotation ?? 0}
-                                        onChange={(e) => updateKeyframe(selectedElement.id, selectedKf.id, { rotation: Number(e.target.value) })}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Scale X</label>
-                                    <input
-                                        type="number"
-                                        step="0.1"
-                                        value={selectedKf.scaleX ?? 1}
-                                        onChange={(e) => updateKeyframe(selectedElement.id, selectedKf.id, { scaleX: Number(e.target.value) })}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Scale Y</label>
-                                    <input
-                                        type="number"
-                                        step="0.1"
-                                        value={selectedKf.scaleY ?? 1}
-                                        onChange={(e) => updateKeyframe(selectedElement.id, selectedKf.id, { scaleY: Number(e.target.value) })}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                            </div>
-                            <div>
-                                <label className="text-xs text-gray-400 mb-1 block">Easing</label>
-                                <select
-                                    value={selectedKf.easing}
-                                    onChange={(e) => updateKeyframe(selectedElement.id, selectedKf.id, { easing: e.target.value })}
-                                    className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                >
-                                    {EASINGS.map((e) => (
-                                        <option key={e.id} value={e.id}>{e.label}</option>
-                                    ))}
-                                </select>
-                            </div>
-                        </div>
-                    ) : (
-                        <p className="text-xs text-gray-400">
-                            {selectedElement.anim?.keyframes?.length
-                                ? 'Select a diamond on the timeline to edit its values.'
-                                : 'No keyframes yet. Double-click this layer\'s row on the timeline to add one.'}
-                        </p>
-                    )}
-                </div>
-
-                {/* Layer Name (rename) */}
-                <div className="space-y-1">
-                    <label className="text-xs font-medium text-gray-400 uppercase">Layer Name</label>
-                    <input
-                        type="text"
-                        value={selectedElement.name || ''}
-                        placeholder={`${selectedElement.type.charAt(0).toUpperCase() + selectedElement.type.slice(1)} ${selectedElement.id.slice(-4)}`}
-                        onChange={(e) => handleChange('name', e.target.value || undefined)}
-                        title="Rename this element — the name shows in the Layers panel and Timeline"
-                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
+            <Section id="layout" title="Layout">
+                <Grid>
+                    <NumberField prefix="X" value={Math.round(el.x)} onChange={(v) => v !== undefined && handleChange('x', v)} />
+                    <NumberField prefix="Y" value={Math.round(el.y)} onChange={(v) => v !== undefined && handleChange('y', v)} />
+                </Grid>
+                <div className={`grid gap-2 items-center ${isImage ? 'grid-cols-[1fr_auto_1fr]' : 'grid-cols-2'}`}>
+                    <NumberField
+                        prefix="W"
+                        aria-label="Width"
+                        min={1}
+                        value={Math.round(el.width || 0)}
+                        onChange={(v) => v !== undefined && update(resizeElementBox(el, 'width', v))}
                     />
-                </div>
-
-                {/* Position & Size */}
-                <div className="space-y-3">
-                    <label className="text-xs font-medium text-gray-400 uppercase">Position & Size</label>
-                    <div className="grid grid-cols-2 gap-3">
-                        <div>
-                            <label className="text-xs text-gray-400 mb-1 block">X</label>
-                            <input
-                                type="number"
-                                value={Math.round(selectedElement.x)}
-                                onChange={(e) => handleChange('x', Number(e.target.value))}
-                                className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                            />
-                        </div>
-                        <div>
-                            <label className="text-xs text-gray-400 mb-1 block">Y</label>
-                            <input
-                                type="number"
-                                value={Math.round(selectedElement.y)}
-                                onChange={(e) => handleChange('y', Number(e.target.value))}
-                                className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                            />
-                        </div>
-                    </div>
-
-                    <div className={`grid gap-3 mt-2 items-end ${selectedElement.type === 'image' ? 'grid-cols-[1fr_auto_1fr] !gap-2' : 'grid-cols-2'}`}>
-                        <div>
-                            <label className="text-xs text-gray-400 mb-1 block">Width</label>
-                            <input
-                                type="number"
-                                min={1}
-                                value={Math.round(selectedElement.width || 0)}
-                                onChange={(e) => updateElement(selectedElement.id, resizeElementBox(selectedElement, 'width', Number(e.target.value)))}
-                                className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                            />
-                        </div>
-                        {selectedElement.type === 'image' && (() => {
-                            const locked = isAspectRatioLocked(selectedElement);
-                            return (
-                                <button
-                                    type="button"
-                                    onClick={() => handleChange('lockAspectRatio', !locked)}
-                                    aria-pressed={locked}
-                                    aria-label="Lock proportions"
-                                    title={locked
-                                        ? 'Proportions locked: width and height change together (corner handles on the canvas). Click to unlock.'
-                                        : 'Proportions unlocked: width and height change separately. Click to lock.'}
-                                    className={`h-[34px] w-8 flex items-center justify-center rounded border transition ${locked
-                                        ? 'border-red-500/50 bg-red-500/10 text-red-400'
-                                        : 'border-ui-600 text-gray-500 hover:text-gray-300'}`}
-                                >
-                                    {locked ? <Lock size={13} /> : <LockOpen size={13} />}
-                                </button>
-                            );
-                        })()}
-                        <div>
-                            <label className="text-xs text-gray-400 mb-1 block">Height</label>
-                            <input
-                                type="number"
-                                min={1}
-                                value={Math.round(selectedElement.height || 0)}
-                                onChange={(e) => updateElement(selectedElement.id, resizeElementBox(selectedElement, 'height', Number(e.target.value)))}
-                                className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                            />
-                        </div>
-                    </div>
-                    {selectedElement.type === 'image' && (
-                        <p className="text-[10px] text-gray-500 -mt-1">
-                            {isAspectRatioLocked(selectedElement)
-                                ? 'Proportions locked. Hold Shift on a corner handle to stretch freely.'
-                                : 'Proportions unlocked — the image can be stretched.'}
-                        </p>
-                    )}
-
-                    <div className="grid grid-cols-2 gap-3 mt-2">
-                        <div>
-                            <label className="text-xs text-gray-400 mb-1 block">Rotation (°)</label>
-                            <input
-                                type="number"
-                                value={Math.round(selectedElement.rotation || 0)}
-                                onChange={(e) => handleChange('rotation', Number(e.target.value))}
-                                className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                            />
-                        </div>
-                    </div>
-
-                    {selectedElement.type === 'image' && selectedElement.src && (
-                        <div className="mt-2 space-y-2">
-                            <div className="flex gap-2">
-                                <button
-                                    type="button"
-                                    onClick={() => openImageCrop(selectedElement.id)}
-                                    data-crop-button
-                                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded bg-overlay/5 hover:bg-overlay/10 text-xs font-medium text-gray-300 hover:text-gray-50 border border-ui-600 hover:border-gray-500 transition"
-                                    title="Crop the image (or double-click it on the canvas)"
-                                >
-                                    <Crop size={12} />
-                                    <span>{isCropped(selectedElement) ? 'Edit Crop' : 'Crop Image'}</span>
-                                </button>
-                                {isCropped(selectedElement) && (
-                                    <button
-                                        type="button"
-                                        onClick={() => updateElement(selectedElement.id, applyCrop(selectedElement, undefined))}
-                                        className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded text-xs font-medium text-gray-400 hover:text-gray-50 border border-ui-600 hover:border-gray-500 transition"
-                                        title="Show the whole image again"
-                                    >
-                                        <X size={12} />
-                                        <span>Remove Crop</span>
-                                    </button>
-                                )}
-                            </div>
-                            {(() => {
-                                const originalHeight = getOriginalRatioHeight(selectedElement);
-                                if (originalHeight === null || Math.abs(originalHeight - (selectedElement.height || 0)) < 0.5) return null;
-                                return (
-                                    <button
-                                        type="button"
-                                        onClick={() => updateElement(selectedElement.id, { height: originalHeight })}
-                                        className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded bg-overlay/5 hover:bg-overlay/10 text-xs font-medium text-gray-300 hover:text-gray-50 border border-ui-600 hover:border-gray-500 transition"
-                                        title="Keep the width and fix the height so the image is no longer stretched"
-                                    >
-                                        <Proportions size={12} />
-                                        <span>Restore Original Proportions</span>
-                                    </button>
-                                );
-                            })()}
+                    {isImage && (() => {
+                        const locked = isAspectRatioLocked(el);
+                        return (
                             <button
                                 type="button"
-                                onClick={() => {
-                                    const img = new Image();
-                                    img.onload = () => {
-                                        const nw = img.naturalWidth || img.width;
-                                        const nh = img.naturalHeight || img.height;
-                                        if (nw && nh) {
-                                            updateElement(selectedElement.id, {
-                                                width: nw,
-                                                height: nh,
-                                                naturalWidth: nw,
-                                                naturalHeight: nh,
-                                                crop: undefined,
-                                            });
-                                        }
-                                    };
-                                    img.src = selectedElement.src!;
-                                }}
-                                className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded bg-overlay/5 hover:bg-overlay/10 text-xs font-medium text-gray-300 hover:text-gray-50 border border-ui-600 hover:border-gray-500 transition"
-                                title="Reset the image to its original size (and remove any crop)"
+                                onClick={() => handleChange('lockAspectRatio', !locked)}
+                                aria-pressed={locked}
+                                aria-label="Lock proportions"
+                                title={locked
+                                    ? 'Proportions locked: width and height change together. Hold Shift on a corner handle to stretch freely. Click to unlock.'
+                                    : 'Proportions unlocked: width and height change separately. Click to lock.'}
+                                className={`h-8 w-7 flex items-center justify-center rounded-lg transition ${locked
+                                    ? 'text-red-400 bg-red-500/10'
+                                    : 'text-gray-500 hover:text-gray-200 hover:bg-overlay/[0.07]'}`}
                             >
-                                <RotateCcw size={12} />
-                                <span>Reset to Original Size</span>
+                                {locked ? <Lock size={13} /> : <LockOpen size={13} />}
                             </button>
-                        </div>
-                    )}
-
-                    {/* Rotation Center / Transform Origin */}
-                    <div className="mt-3">
-                        <label className="text-xs text-gray-400 mb-2 block">Rotation Center</label>
-                        <div className="grid grid-cols-3 gap-1" style={{ width: '120px', margin: '0 auto' }}>
-                            {[
-                                { id: '0% 0%', label: 'TL', desc: 'Top-Left' },
-                                { id: '50% 0%', label: 'T', desc: 'Top' },
-                                { id: '100% 0%', label: 'TR', desc: 'Top-Right' },
-                                { id: '0% 50%', label: 'L', desc: 'Left' },
-                                { id: '50% 50%', label: 'C', desc: 'Center' },
-                                { id: '100% 50%', label: 'R', desc: 'Right' },
-                                { id: '0% 100%', label: 'BL', desc: 'Bottom-Left' },
-                                { id: '50% 100%', label: 'B', desc: 'Bottom' },
-                                { id: '100% 100%', label: 'BR', desc: 'Bottom-Right' },
-                            ].map((pos) => {
-                                const active = selectedElement.transformOrigin === pos.id;
+                        );
+                    })()}
+                    <NumberField
+                        prefix="H"
+                        aria-label="Height"
+                        min={1}
+                        value={Math.round(el.height || 0)}
+                        onChange={(v) => v !== undefined && update(resizeElementBox(el, 'height', v))}
+                    />
+                </div>
+                <div className="grid grid-cols-[1fr_auto] gap-3 items-end">
+                    <NumberField
+                        label="Rotation"
+                        prefix="↻"
+                        suffix="°"
+                        value={Math.round(el.rotation || 0)}
+                        onChange={(v) => v !== undefined && handleChange('rotation', v)}
+                    />
+                    {/* Rotation centre / transform origin: pivot for spin & rotate animations */}
+                    <Field label="Pivot" hint="Pivot point for rotation, scale and spin animations">
+                        <div className="grid grid-cols-3 gap-[3px] p-[3px] rounded-lg bg-ui-800 border border-ui-600 w-[50px] h-8 box-content -my-px">
+                            {PIVOTS.map((pos) => {
+                                const active = (el.transformOrigin || '50% 50%') === pos.id;
                                 return (
                                     <button
                                         key={pos.id}
                                         type="button"
                                         onClick={() => handleChange('transformOrigin', pos.id)}
-                                        title={pos.desc}
-                                        className={`w-6 h-6 rounded text-[10px] font-medium transition border border-transparent ${
-                                            active
-                                                ? 'bg-amber-500/30 border-amber-500 text-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.4)]'
-                                                : 'bg-ui-800 border-ui-600 text-gray-400 hover:bg-ui-650 hover:border-ui-500 hover:text-gray-50'
-                                        }`}
+                                        title={`Pivot: ${pos.desc}`}
+                                        aria-label={`Pivot ${pos.desc}`}
+                                        aria-pressed={active}
+                                        className="flex items-center justify-center"
                                     >
-                                        {pos.label}
+                                        <span className={`block rounded-full transition ${active ? 'w-2 h-2 bg-red-500' : 'w-1 h-1 bg-gray-500 hover:bg-gray-200'}`} />
                                     </button>
                                 );
                             })}
                         </div>
-                        <p className="text-[10px] text-gray-500 mt-1 text-center">
-                            Pivot point for spin & rotate animations
-                        </p>
-                    </div>
+                    </Field>
                 </div>
+            </Section>
 
-                {/* Appearance */}
-                {( selectedElement.type === 'text') && (
-                    <div className="space-y-4 border-t border-ui-700 pt-4">
-                        <label className="text-xs font-medium text-gray-400 uppercase">Appearance</label>
-                        <div className="space-y-3">
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Fill</label>
-                                    <div className="flex items-center gap-2">
-                                        <input
-                                            type="color"
-                                            value={selectedElement.fill || '#000000'}
-                                            onChange={(e) => handleChange('fill', e.target.value)}
-                                            className="w-8 h-8 rounded cursor-pointer border-none bg-transparent"
-                                        />
-                                        <span className="text-xs text-gray-400">{selectedElement.fill}</span>
-                                    </div>
-                                </div>
-                      
-                            </div>
-
-                            <div>
-                                <div className="flex justify-between mb-1">
-                                    <label className="text-xs text-gray-400 block">Opacity</label>
-                                    <span className="text-xs text-gray-400">{selectedElement.opacity ?? 100}%</span>
-                                </div>
-                                <input
-                                    type="range"
-                                    min="0"
-                                    max="100"
-                                    value={selectedElement.opacity ?? 100}
-                                    onChange={(e) => handleChange('opacity', Number(e.target.value))}
-                                    className="w-full h-1.5 bg-ui-650 rounded-lg appearance-none cursor-pointer accent-blue-600"
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Stroke Color</label>
-                                    <div className="flex items-center gap-2">
-                                        <input
-                                            type="color"
-                                            value={selectedElement.stroke || '#000000'}
-                                            onChange={(e) => handleChange('stroke', e.target.value)}
-                                            className="w-8 h-8 rounded cursor-pointer border border-ui-600"
-                                        />
-                                        <span className="text-xs text-gray-400">{selectedElement.stroke || 'None'}</span>
-                                    </div>
-                                </div>
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Stroke Width</label>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        value={selectedElement.strokeWidth || 0}
-                                        onChange={(e) => handleChange('strokeWidth', Number(e.target.value))}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                            </div>
-
-                            <div data-text-shadow>
-                                <ShadowControls
-                                    element={selectedElement}
-                                    onChange={(patch) => updateElement(selectedElement.id, patch)}
-                                    switchLabel="Text shadow"
-                                    defaults={DEFAULT_TEXT_SHADOW}
-                                    presets={TEXT_SHADOW_PRESETS}
-                                />
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* Image opacity / blur / shadow */}
-                <ImageEffectsSection
-                    element={selectedElement}
-                    onChange={(patch) => updateElement(selectedElement.id, patch)}
-                />
-
-                {/* Rect / circle fill (solid or gradient) and line styling */}
-                <ShapeStyleSection
-                    element={selectedElement}
-                    onChange={(patch) => updateElement(selectedElement.id, patch)}
-                />
-
-                {/* Text Specific */}
-                {selectedElement.type === 'text' && (
-                    <div className="space-y-4 border-t border-ui-700 pt-4">
-                        <label className="text-xs font-medium text-gray-400 uppercase">Typography</label>
-                        <div className="space-y-3">
-                            <textarea
-                                value={selectedElement.text || ''}
-                                onChange={(e) => updateElement(selectedElement.id, { text: e.target.value, richText: undefined })}
-                                className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100 min-h-[60px]"
-                            />
-
-                            <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Font Size</label>
-                                    <input
-                                        type="number"
-                                        value={selectedElement.fontSize || 20}
-                                        onChange={(e) => handleChange('fontSize', Number(e.target.value))}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Color</label>
-                                    <div className="flex items-center gap-2">
-                                        <input
-                                            type="color"
-                                            value={selectedElement.fill || '#000000'}
-                                            onChange={(e) => handleChange('fill', e.target.value)}
-                                            className="w-8 h-8 rounded cursor-pointer border-none bg-transparent"
-                                        />
-                                        <span className="text-xs text-gray-400">{selectedElement.fill}</span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="flex flex-col gap-2">
-                                <label className="text-xs text-gray-400 block">Alignment</label>
-                                <div className="flex bg-ui-750 p-1 rounded-md w-fit">
-                                    <button
-                                        onClick={() => handleChange('textAlign', 'left')}
-                                        className={`p-1.5 rounded ${selectedElement.textAlign === 'left' || !selectedElement.textAlign ? 'bg-ui-850 shadow-sm text-red-500' : 'text-gray-400'}`}
-                                    >
-                                        <AlignLeft size={16} />
-                                    </button>
-                                    <button
-                                        onClick={() => handleChange('textAlign', 'center')}
-                                        className={`p-1.5 rounded ${selectedElement.textAlign === 'center' ? 'bg-ui-850 shadow-sm text-red-500' : 'text-gray-400'}`}
-                                    >
-                                        <AlignCenter size={16} />
-                                    </button>
-                                    <button
-                                        onClick={() => handleChange('textAlign', 'right')}
-                                        className={`p-1.5 rounded ${selectedElement.textAlign === 'right' ? 'bg-ui-850 shadow-sm text-red-500' : 'text-gray-400'}`}
-                                    >
-                                        <AlignRight size={16} />
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div className="flex flex-col gap-2">
-                                <label className="text-xs text-gray-400 block">Style</label>
-                                <div className="flex bg-ui-750 p-1 rounded-md w-fit gap-1">
-                                    <button
-                                        onClick={() => handleChange('fontWeight', selectedElement.fontWeight === 'bold' ? 'normal' : 'bold')}
-                                        className={`p-1.5 rounded ${selectedElement.fontWeight === 'bold' ? 'bg-ui-850 shadow-sm text-red-500' : 'text-gray-400'}`}
-                                        title="Bold"
-                                    >
-                                        <Bold size={16} />
-                                    </button>
-                                    <button
-                                        onClick={() => handleChange('fontStyle', selectedElement.fontStyle === 'italic' ? 'normal' : 'italic')}
-                                        className={`p-1.5 rounded ${selectedElement.fontStyle === 'italic' ? 'bg-ui-850 shadow-sm text-red-500' : 'text-gray-400'}`}
-                                        title="Italic"
-                                    >
-                                        <Italic size={16} />
-                                    </button>
-                                    <button
-                                        onClick={() => handleChange('textDecoration', selectedElement.textDecoration === 'underline' ? 'none' : 'underline')}
-                                        className={`p-1.5 rounded ${selectedElement.textDecoration === 'underline' ? 'bg-ui-850 shadow-sm text-red-500' : 'text-gray-400'}`}
-                                        title="Underline"
-                                    >
-                                        <Underline size={16} />
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="text-xs text-gray-400 mb-1 block">Font Family</label>
-                                <select
-                                    value={selectedElement.fontFamily || 'Arial'}
-                                    onChange={(e) => handleChange('fontFamily', e.target.value)}
-                                    className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                >
-                                    <option value="Arial">Arial</option>
-                                    <option value="Times New Roman">Times New Roman</option>
-                                    <option value="Courier New">Courier New</option>
-                                    <option value="Verdana">Verdana</option>
-                                    <option value="Georgia">Georgia</option>
-                                    <option value="Impact">Impact</option>
-                                    <option value="Comic Sans MS">Comic Sans MS</option>
-                                    <optgroup label="Web Fonts">
-                                        {WEB_FONTS.map((f) => (
-                                            <option key={f.family} value={f.value} style={{ fontFamily: f.value }}>{f.family}</option>
-                                        ))}
-                                    </optgroup>
-                                </select>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-2 pt-2">
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Letter Spacing</label>
-                                    <input
-                                        type="number"
-                                        step="0.5"
-                                        value={selectedElement.letterSpacing || 0}
-                                        onChange={(e) => handleChange('letterSpacing', Number(e.target.value))}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Line Height</label>
-                                    <input
-                                        type="number"
-                                        step="0.1"
-                                        min="0.1"
-                                        value={selectedElement.lineHeight || 1.2}
-                                        onChange={(e) => handleChange('lineHeight', Number(e.target.value))}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* Text Animation (letter / word effects — Moving Letters catalog) */}
-                {selectedElement.type === 'text' && (
-                    <div className="space-y-2 border-t border-ui-700 pt-4">
-                        <div className="flex items-center justify-between">
-                            <label className="text-xs font-semibold text-gray-300 uppercase tracking-wider">Text Animation</label>
-                            <button
-                                onClick={() => window.dispatchEvent(new CustomEvent('open-animation-studio', { detail: { tab: 'text' } }))}
-                                className="text-[11px] font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-1 transition"
-                                title="Browse all text animations in Animation Studio"
-                            >
-                                <Sparkles size={12} />
-                                <span>Studio</span>
-                            </button>
-                        </div>
-                        <select
-                            value={selectedElement.textAnimation || ''}
-                            onChange={(e) => updateElement(selectedElement.id, { textAnimation: e.target.value || undefined })}
-                            className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
+            {isImage && el.src && (
+                <Section id="image" title="Image">
+                    <div className="grid grid-cols-2 gap-2">
+                        <Button
+                            data-crop-button
+                            icon={<Crop size={13} />}
+                            onClick={() => openImageCrop(el.id)}
+                            title="Crop the image (or double-click it on the canvas)"
+                            className={isCropped(el) ? '' : 'col-span-2'}
                         >
-                            <option value="">None</option>
-                            {TEXT_ANIMATIONS.map((fx, i) => (
-                                <option key={fx.id} value={fx.id}>{String(i + 1).padStart(2, '0')} · {fx.label}</option>
-                            ))}
-                        </select>
-                        {selectedElement.textAnimation && (
-                            <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block" title="Seconds from the banner start before the text effect begins">Start (s)</label>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        step="0.1"
-                                        value={selectedElement.textAnimationDelay ?? 0}
-                                        onChange={(e) => updateElement(selectedElement.id, { textAnimationDelay: Math.max(0, Number(e.target.value)) })}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block" title="Playback speed (1 = original timing)">Speed (×)</label>
-                                    <input
-                                        type="number"
-                                        min="0.25"
-                                        max="4"
-                                        step="0.25"
-                                        value={selectedElement.textAnimationSpeed ?? 1}
-                                        onChange={(e) => updateElement(selectedElement.id, { textAnimationSpeed: Math.min(4, Math.max(0.25, Number(e.target.value) || 1)) })}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                            </div>
+                            {isCropped(el) ? 'Edit crop' : 'Crop image'}
+                        </Button>
+                        {isCropped(el) && (
+                            <Button icon={<X size={13} />} onClick={() => update(applyCrop(el, undefined))} title="Show the whole image again">
+                                Remove crop
+                            </Button>
                         )}
                     </div>
-                )}
-
-                {/* Animation Controls */}
-                <div className="space-y-3.5 border-t border-ui-700 pt-4">
-                    <div className="flex items-center justify-between">
-                        <label className="text-xs font-semibold text-gray-300 uppercase tracking-wider">Animation</label>
-                        <button
-                            onClick={() => window.dispatchEvent(new CustomEvent('open-animation-studio', { detail: { tab: 'in' } }))}
-                            className="text-[11px] font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-1 transition"
-                            title="Open Animation Studio Dialogue"
-                        >
-                            <Sparkles size={12} />
-                            <span>Studio</span>
-                        </button>
-                    </div>
-
-                    {/* Entrance Animation Dropdown & Trigger */}
-                    <div>
-                        <label className="text-xs text-gray-400 mb-1 block">Entrance (In)</label>
-                        <div className="flex items-center gap-2">
-                            <select
-                                value={entranceValue}
-                                onChange={(e) => {
-                                    const val = e.target.value;
-                                    handleChange('enterAnimation', val === 'none' ? undefined : val);
-                                    handleChange('animation', val === 'none' ? undefined : val);
-                                }}
-                                className="flex-1 border border-ui-600 rounded-lg px-2.5 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
+                    {(() => {
+                        const originalHeight = getOriginalRatioHeight(el);
+                        if (originalHeight === null || Math.abs(originalHeight - (el.height || 0)) < 0.5) return null;
+                        return (
+                            <Button
+                                className="w-full"
+                                icon={<Proportions size={13} />}
+                                onClick={() => update({ height: originalHeight })}
+                                title="Keep the width and fix the height so the image is no longer stretched"
                             >
-                                <option value="none">None (Static)</option>
-                                {entranceGroups.map((group) => (
-                                    <optgroup key={group.label} label={group.label}>
-                                        {group.options.map((opt) => (
-                                            <option key={opt.value} value={opt.value}>
-                                                {opt.label}
-                                            </option>
-                                        ))}
-                                    </optgroup>
+                                Restore original proportions
+                            </Button>
+                        );
+                    })()}
+                    <Button
+                        variant="ghost"
+                        className="w-full"
+                        icon={<RotateCcw size={13} />}
+                        onClick={() => {
+                            const img = new Image();
+                            img.onload = () => {
+                                const nw = img.naturalWidth || img.width;
+                                const nh = img.naturalHeight || img.height;
+                                if (nw && nh) update({ width: nw, height: nh, naturalWidth: nw, naturalHeight: nh, crop: undefined });
+                            };
+                            img.src = el.src!;
+                        }}
+                        title="Reset the image to its original pixel size (and remove any crop)"
+                    >
+                        Reset to original size
+                    </Button>
+                </Section>
+            )}
+
+            {/* Image opacity / blur / shadow */}
+            <ImageEffectsSection element={el} onChange={update} />
+
+            {isText && (
+                <>
+                    <Section id="text" title="Text">
+                        <textarea
+                            value={el.text || ''}
+                            onChange={(e) => update({ text: e.target.value, richText: undefined })}
+                            aria-label="Text content"
+                            rows={3}
+                            className={`${fieldBase} h-auto min-h-[64px] px-2.5 py-2 leading-relaxed resize-y`}
+                        />
+                        <SelectField label="Font" value={el.fontFamily || 'Arial'} onChange={(v) => handleChange('fontFamily', v)}>
+                            {TEXT_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
+                            <optgroup label="Web Fonts">
+                                {WEB_FONTS.map((f) => (
+                                    <option key={f.family} value={f.value} style={{ fontFamily: f.value }}>{f.family}</option>
                                 ))}
-                            </select>
-
-                            <button
-                                onClick={() => window.dispatchEvent(new CustomEvent('open-animation-studio', { detail: { tab: 'in' } }))}
-                                className="p-1.5 rounded-lg bg-ui-750 border border-ui-550 text-amber-400 hover:bg-ui-600 transition shrink-0"
-                                title="Browse all presets in Animation Studio"
-                            >
-                                <Sparkles size={14} />
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Duration & Delay */}
-                    <div className="grid grid-cols-2 gap-2">
-                        <div>
-                            <label className="text-xs text-gray-400 mb-1 block">Duration (s)</label>
-                            <input
-                                type="number"
-                                step="0.1"
-                                min="0.1"
-                                value={selectedElement.animationDuration || 0.8}
-                                onChange={(e) => handleChange('animationDuration', Number(e.target.value))}
-                                className="w-full border border-ui-600 rounded-lg px-2.5 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100 font-mono"
+                            </optgroup>
+                        </SelectField>
+                        <Grid>
+                            <NumberField label="Size" min={1} suffix="px" value={el.fontSize || 20} onChange={(v) => v !== undefined && handleChange('fontSize', v)} />
+                            <ColorField label="Color" aria-label="Text color" value={el.fill || '#000000'} onChange={(v) => handleChange('fill', v)} />
+                        </Grid>
+                        <div className="grid grid-cols-[auto_1fr] gap-2">
+                            <ToggleGroup>
+                                <ToggleButton active={el.fontWeight === 'bold'} title="Bold" onClick={() => handleChange('fontWeight', el.fontWeight === 'bold' ? 'normal' : 'bold')}>
+                                    <Bold size={14} />
+                                </ToggleButton>
+                                <ToggleButton active={el.fontStyle === 'italic'} title="Italic" onClick={() => handleChange('fontStyle', el.fontStyle === 'italic' ? 'normal' : 'italic')}>
+                                    <Italic size={14} />
+                                </ToggleButton>
+                                <ToggleButton active={el.textDecoration === 'underline'} title="Underline" onClick={() => handleChange('textDecoration', el.textDecoration === 'underline' ? 'none' : 'underline')}>
+                                    <Underline size={14} />
+                                </ToggleButton>
+                            </ToggleGroup>
+                            <Segmented<'left' | 'center' | 'right'>
+                                ariaLabel="Text alignment"
+                                value={(el.textAlign as 'left' | 'center' | 'right') || 'left'}
+                                onChange={(v) => handleChange('textAlign', v)}
+                                options={[
+                                    { value: 'left', icon: <AlignLeft size={14} />, title: 'Align left' },
+                                    { value: 'center', icon: <AlignCenter size={14} />, title: 'Align center' },
+                                    { value: 'right', icon: <AlignRight size={14} />, title: 'Align right' },
+                                ]}
                             />
                         </div>
-                        <div>
-                            <label className="text-xs text-gray-400 mb-1 block">Delay (s)</label>
-                            <input
-                                type="number"
-                                step="0.1"
-                                min="0"
-                                value={selectedElement.enterDelay ?? selectedElement.animationDelay ?? 0}
-                                onChange={(e) => {
-                                    const val = Number(e.target.value);
-                                    handleChange('enterDelay', val);
-                                    handleChange('animationDelay', val);
-                                }}
-                                className="w-full border border-ui-600 rounded-lg px-2.5 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100 font-mono"
+                        <Grid>
+                            <NumberField label="Letter spacing" step={0.5} suffix="px" value={el.letterSpacing || 0} onChange={(v) => handleChange('letterSpacing', v ?? 0)} />
+                            <NumberField label="Line height" step={0.1} min={0.1} value={el.lineHeight || 1.2} onChange={(v) => v !== undefined && handleChange('lineHeight', v)} />
+                        </Grid>
+                    </Section>
+
+                    <Section id="text-appearance" title="Appearance">
+                        <SliderField label="Opacity" value={el.opacity ?? 100} min={0} max={100} unit="%" onChange={(v) => handleChange('opacity', v)} />
+                        <Grid>
+                            <ColorField label="Outline" aria-label="Outline color" value={el.stroke || '#000000'} onChange={(v) => handleChange('stroke', v)} />
+                            <NumberField label="Outline width" min={0} suffix="px" value={el.strokeWidth || 0} onChange={(v) => handleChange('strokeWidth', v ?? 0)} />
+                        </Grid>
+                        <div data-text-shadow>
+                            <ShadowControls
+                                element={el}
+                                onChange={update}
+                                switchLabel="Text shadow"
+                                defaults={DEFAULT_TEXT_SHADOW}
+                                presets={TEXT_SHADOW_PRESETS}
                             />
                         </div>
+                    </Section>
+                </>
+            )}
+
+            {/* Rect / circle fill (solid or gradient), line styling, shape colour */}
+            <ShapeStyleSection element={el} onChange={update} />
+
+            {/* Standalone PI strip element: its own layer, its own z-order. */}
+            {isPi && (
+                <Section
+                    id="pi-strip"
+                    title="PI strip"
+                    action={el.dockedIsiId ? <Badge tone="ok">Pinned in ISI</Badge> : <Badge>Own layer</Badge>}
+                >
+                    <TextField label="Text" value={el.text || ''} onChange={(v) => handleChange('text', v)} placeholder="Prescribing Information" />
+                    <Grid>
+                        <ColorField label="Bar" aria-label="Bar background" value={el.piBackground || '#E8FFF9'} onChange={(v) => handleChange('piBackground', v)} />
+                        <ColorField label="Text color" value={el.fill || '#000000'} onChange={(v) => handleChange('fill', v)} />
+                    </Grid>
+                    <div className="grid grid-cols-[90px_1fr] gap-2">
+                        <NumberField label="Size" min={1} suffix="px" value={el.fontSize || 10} onChange={(v) => v !== undefined && handleChange('fontSize', v)} />
+                        <Field label="Align">
+                            <Segmented<'left' | 'center' | 'right'>
+                                ariaLabel="Strip text alignment"
+                                value={(el.piAlign as 'left' | 'center' | 'right') || 'left'}
+                                onChange={(v) => handleChange('piAlign', v)}
+                                options={[
+                                    { value: 'left', icon: <AlignLeft size={14} />, title: 'Left' },
+                                    { value: 'center', icon: <AlignCenter size={14} />, title: 'Center' },
+                                    { value: 'right', icon: <AlignRight size={14} />, title: 'Right' },
+                                ]}
+                            />
+                        </Field>
                     </div>
+                    <Field label="Padding">
+                        <SidesField
+                            values={[el.piPaddingTop, el.piPaddingRight, el.piPaddingBottom, el.piPaddingLeft]}
+                            placeholders={[piStrip.paddingTop, piStrip.paddingRight, piStrip.paddingBottom, piStrip.paddingLeft].map(String)}
+                            onChange={(i, v) => handleChange((['piPaddingTop', 'piPaddingRight', 'piPaddingBottom', 'piPaddingLeft'] as const)[i], v)}
+                        />
+                    </Field>
+                    {/* Dock to ISI: pins this strip end-to-end across the top
+                        of the chosen tray; the ISI body scrolls beneath it. */}
+                    <SelectField label="Pin inside ISI tray" value={el.dockedIsiId || ''} onChange={(v) => handleChange('dockedIsiId', v || undefined)}>
+                        <option value="">Not pinned (own layer)</option>
+                        {elements.filter((t) => t.type === 'isiScroll' && t.visible !== false).map((t) => (
+                            <option key={t.id} value={t.id}>
+                                {t.name || `ISI ${t.id.slice(-4)}`} ({t.width || 300}×{t.height || 200})
+                            </option>
+                        ))}
+                    </SelectField>
+                    <Hint tone={el.dockedIsiId ? 'ok' : 'muted'}>
+                        {el.dockedIsiId
+                            ? 'Spans the tray’s full width and stays fixed while the ISI text scrolls underneath; its canvas position is ignored.'
+                            : 'An ordinary layer: drag it, resize it, or reorder it in Layers. Its link is set in the Link tab.'}
+                    </Hint>
+                </Section>
+            )}
 
-                    {/* Exit Animation (Optional) */}
-                    <div>
-                        <div className="flex items-center justify-between mb-1">
-                            <label className="text-xs text-gray-400 block">Exit Animation</label>
-                            <span className="text-[10px] text-gray-500">Optional</span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <select
-                                value={exitValue}
-                                onChange={(e) => {
-                                    const val = e.target.value;
-                                    handleChange('exitAnimation', val === 'none' ? undefined : val);
-                                }}
-                                className="flex-1 border border-ui-600 rounded-lg px-2.5 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                            >
-                                <option value="none">None</option>
-                                {exitGroups.map((group) => (
-                                    <optgroup key={group.label} label={group.label}>
-                                        {group.options.map((opt) => (
-                                            <option key={opt.value} value={opt.value}>
-                                                {opt.label}
-                                            </option>
-                                        ))}
-                                    </optgroup>
+            {el.type === 'html' && (
+                <Section id="html" title="HTML">
+                    <textarea
+                        value={el.htmlContent || ''}
+                        onChange={(e) => handleChange('htmlContent', e.target.value)}
+                        rows={10}
+                        aria-label="HTML code"
+                        className={`${fieldBase} h-auto px-2.5 py-2 font-mono resize-y`}
+                        placeholder="<div>Your HTML here...</div>"
+                    />
+                </Section>
+            )}
+
+            {isIsi && (
+                <>
+                    <Section id="isi-text" title="ISI text">
+                        <IsiRichTextEditor
+                            value={el.isiText || ''}
+                            onChange={(html) => handleChange('isiText', html)}
+                            minHeight={180}
+                            maxHeight={360}
+                        />
+                        <Hint>The Prescribing Information strip is its own layer (Insert → PI Strip). Links inside the text get their click tags in the Link tab.</Hint>
+                    </Section>
+
+                    <Section
+                        id="isi-scroll"
+                        title="Auto scroll"
+                        action={<Switch checked={el.isiAutoStart !== false} label="Auto ISI scroll" onChange={(c) => handleChange('isiAutoStart', c)} />}
+                    >
+                        <Grid cols={3}>
+                            <NumberField
+                                label="Start at"
+                                title="Seconds the ISI tray waits (holding at the top) before the auto-scroll begins. Measured on the ISI tray's own clock — independent of the banner animation."
+                                min={0}
+                                step={0.1}
+                                suffix="s"
+                                value={el.isiStartDelay || 0}
+                                onChange={(v) => handleChange('isiStartDelay', Math.max(0, v ?? 0))}
+                            />
+                            <NumberField
+                                label="Scroll for"
+                                title="How long (seconds) the ISI content takes to scroll top→bottom (ISI tray's own timeline)"
+                                min={1}
+                                step={1}
+                                suffix="s"
+                                value={el.isiScrollDuration || 60}
+                                onChange={(v) => handleChange('isiScrollDuration', Math.max(1, v || 60))}
+                            />
+                            <NumberField
+                                label="Hold"
+                                title="Seconds the ISI tray holds at the bottom before it resets to the top"
+                                min={0}
+                                step={0.5}
+                                suffix="s"
+                                value={el.isiHoldDuration ?? 3}
+                                onChange={(v) => handleChange('isiHoldDuration', Math.max(0, v ?? 0))}
+                            />
+                        </Grid>
+                        <Hint>Runs on the tray’s own clock, then resets to the top. Hovering pauses it, in preview and in the export.</Hint>
+                    </Section>
+
+                    <Section id="isi-type" title="ISI typography">
+                        <SelectField label="Font" value={el.isiFontFamily || 'Arial, Helvetica, sans-serif'} onChange={(v) => handleChange('isiFontFamily', v)}>
+                            {ISI_FONTS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+                            <optgroup label="Web Fonts">
+                                {WEB_FONTS.map((f) => (
+                                    <option key={f.family} value={f.value} style={{ fontFamily: f.value }}>{f.family}</option>
                                 ))}
-                            </select>
+                            </optgroup>
+                        </SelectField>
+                        <div className="grid grid-cols-[1fr_1fr_auto] gap-2 items-end">
+                            <NumberField label="Size" min={6} suffix="px" value={el.fontSize || 12} onChange={(v) => v !== undefined && handleChange('fontSize', v)} />
+                            <ColorField label="Color" aria-label="ISI font color" value={el.fill || '#000000'} onChange={(v) => handleChange('fill', v)} />
+                            <ToggleGroup>
+                                <ToggleButton active={el.isiFontWeight === 'bold'} title="Bold" onClick={() => handleChange('isiFontWeight', el.isiFontWeight === 'bold' ? 'normal' : 'bold')}>
+                                    <Bold size={14} />
+                                </ToggleButton>
+                                <ToggleButton active={el.isiFontStyle === 'italic'} title="Italic" onClick={() => handleChange('isiFontStyle', el.isiFontStyle === 'italic' ? 'normal' : 'italic')}>
+                                    <Italic size={14} />
+                                </ToggleButton>
+                            </ToggleGroup>
+                        </div>
+                        <Grid>
+                            <NumberField
+                                label="Line height"
+                                title="Line height of the whole ISI (× font size). Leave empty for the standard 14px lines. Single paragraphs can be changed in the ISI text toolbar."
+                                step={0.1}
+                                min={0.5}
+                                max={4}
+                                allowEmpty
+                                placeholder="Auto"
+                                value={el.isiLineHeight}
+                                onChange={(v) => handleChange('isiLineHeight', v)}
+                            />
+                            <NumberField label="Letter spacing" step={0.1} suffix="px" value={el.isiLetterSpacing || 0} onChange={(v) => handleChange('isiLetterSpacing', v ?? 0)} />
+                        </Grid>
+                        {/* Bullet list spacing. Exported by the same helper that styles
+                            the canvas overlay, so the preview and the banner match. */}
+                        <div className="flex items-center justify-between pt-1">
+                            <span className="text-[11px] text-gray-400">Bullets</span>
+                            <HeaderLink
+                                onClick={() => update({ isiBulletSpacing: undefined, isiBulletIndent: undefined, isiBulletGap: undefined })}
+                                title="Reset bullet spacing to the default"
+                            >
+                                Reset
+                            </HeaderLink>
+                        </div>
+                        <Grid cols={3}>
+                            <NumberField label="Gap" title="Vertical gap between bullet items" min={0} allowEmpty value={bulletSpacing.spacing} onChange={(v) => handleChange('isiBulletSpacing', v)} />
+                            <NumberField label="Indent" title="Left indent of the bullet list" min={0} allowEmpty value={bulletSpacing.indent} onChange={(v) => handleChange('isiBulletIndent', v)} />
+                            <NumberField label="Bullet gap" title="Gap between the bullet glyph and the text" min={0} allowEmpty value={bulletSpacing.gap} onChange={(v) => handleChange('isiBulletGap', v)} />
+                        </Grid>
+                    </Section>
 
-                            {selectedElement.exitAnimation && (
-                                <input
-                                    type="number"
-                                    step="0.1"
-                                    min="0"
-                                    placeholder="Exit at (s)"
-                                    value={selectedElement.exitDelay || 0}
-                                    onChange={(e) => handleChange('exitDelay', Number(e.target.value))}
-                                    className="w-16 border border-ui-600 rounded-lg px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100 font-mono text-center shrink-0"
-                                    title="Exit start delay in seconds"
+                    <Section id="isi-box" title="Box & scrollbar" defaultOpen={false}>
+                        <ColorField label="Background" aria-label="ISI background" value={el.isiBackgroundColor || '#ffffff'} onChange={(v) => handleChange('isiBackgroundColor', v)} />
+                        <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
+                            <NumberField label="Padding" min={0} suffix="px" value={el.isiPadding ?? 10} onChange={(v) => handleChange('isiPadding', v ?? 0)} />
+                            <IconButton onClick={() => setIsiPaddingExpanded(!isiPaddingExpanded)} title={isiPaddingExpanded ? 'Same padding on all sides' : 'Padding per side'} active={isiPaddingExpanded}>
+                                {isiPaddingExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                            </IconButton>
+                        </div>
+                        {isiPaddingExpanded && (
+                            <SidesField
+                                values={[el.isiPaddingTop, el.isiPaddingRight, el.isiPaddingBottom, el.isiPaddingLeft]}
+                                onChange={(i, v) => handleChange((['isiPaddingTop', 'isiPaddingRight', 'isiPaddingBottom', 'isiPaddingLeft'] as const)[i], v)}
+                            />
+                        )}
+                        <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
+                            <NumberField label="Margin" min={0} suffix="px" value={el.isiMargin ?? 0} onChange={(v) => handleChange('isiMargin', v ?? 0)} />
+                            <IconButton onClick={() => setIsiMarginExpanded(!isiMarginExpanded)} title={isiMarginExpanded ? 'Same margin on all sides' : 'Margin per side'} active={isiMarginExpanded}>
+                                {isiMarginExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                            </IconButton>
+                        </div>
+                        {isiMarginExpanded && (
+                            <SidesField
+                                values={[el.isiMarginTop, el.isiMarginRight, el.isiMarginBottom, el.isiMarginLeft]}
+                                onChange={(i, v) => handleChange((['isiMarginTop', 'isiMarginRight', 'isiMarginBottom', 'isiMarginLeft'] as const)[i], v)}
+                            />
+                        )}
+                        <div className="pt-1 text-[11px] text-gray-400">Scrollbar</div>
+                        <Grid>
+                            <ColorField label="Thumb" aria-label="Scrollbar color" value={el.isiScrollbarColor || '#006937'} onChange={(v) => handleChange('isiScrollbarColor', v)} />
+                            <ColorField label="Track" aria-label="Scrollbar track color" value={el.isiScrollbarTrackColor || '#f2f2f2'} onChange={(v) => handleChange('isiScrollbarTrackColor', v)} />
+                        </Grid>
+                        <Grid cols={3}>
+                            <NumberField label="Height" title="Scrollbar height as a percent of the content body" min={1} max={100} suffix="%" value={el.isiScrollbarHeight ?? 66} onChange={(v) => handleChange('isiScrollbarHeight', v ?? 66)} />
+                            <NumberField label="Width" title="Scrollbar width in pixels" min={1} suffix="px" value={el.isiScrollbarWidth ?? 8} onChange={(v) => handleChange('isiScrollbarWidth', v ?? 8)} />
+                            <NumberField label="Padding" title="Padding inside the scrollbar track" min={0} suffix="px" value={el.isiScrollbarPadding ?? 0} onChange={(v) => handleChange('isiScrollbarPadding', v ?? 0)} />
+                        </Grid>
+                        <Grid>
+                            <NumberField label="Offset top" title="Offset the scrollbar from the top (defaults to 5px)" suffix="px" value={el.isiScrollbarMarginTop ?? 5} onChange={(v) => handleChange('isiScrollbarMarginTop', v ?? 5)} />
+                            <NumberField label="Offset right" title="Offset the scrollbar from the right edge" suffix="px" value={el.isiScrollbarMarginRight ?? 3} onChange={(v) => handleChange('isiScrollbarMarginRight', v ?? 3)} />
+                        </Grid>
+                    </Section>
+
+                    <Section id="isi-logo" title="Logo" defaultOpen={Boolean(el.isiLogoSrc)}>
+                        <TextField
+                            value={el.isiLogoSrc || ''}
+                            onChange={(v) => handleChange('isiLogoSrc', v)}
+                            placeholder="https://… or upload"
+                            trailing={<UploadButton label="Upload" onFile={(f) => uploadTo(f, (url) => handleChange('isiLogoSrc', url), 'ISI logo')} />}
+                        />
+                        {el.isiLogoSrc && (
+                            <div className="relative rounded-lg bg-ui-800 border border-ui-600 p-2 flex items-center justify-center">
+                                <img src={el.isiLogoSrc} alt="Logo preview" className="max-h-12 object-contain" />
+                                <button
+                                    type="button"
+                                    onClick={() => handleChange('isiLogoSrc', '')}
+                                    title="Remove logo"
+                                    aria-label="Remove logo"
+                                    className="absolute top-1 right-1 w-6 h-6 rounded-md flex items-center justify-center text-gray-400 hover:text-white hover:bg-red-500/30 transition"
+                                >
+                                    <Trash2 size={12} />
+                                </button>
+                            </div>
+                        )}
+                        <Grid>
+                            <NumberField label="Width" title="Logo width in pixels" min={1} suffix="px" value={el.isiLogoWidth || 187} onChange={(v) => v !== undefined && handleChange('isiLogoWidth', v)} />
+                            <Field label="Position">
+                                <Segmented<'top' | 'bottom'>
+                                    ariaLabel="Logo position"
+                                    value={el.isiLogoPosition === 'top' ? 'top' : 'bottom'}
+                                    onChange={(v) => handleChange('isiLogoPosition', v)}
+                                    options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]}
                                 />
-                            )}
-                        </div>
-                    </div>
+                            </Field>
+                        </Grid>
+                    </Section>
+                </>
+            )}
+        </>
+    );
 
-                    {/* End Behavior: stay on banner vs. disappear when the banner ends.
-                        Only asked when the element plays an ENTRANCE but no EXIT: with
-                        an exit preset the exit itself owns the ending, so the plain
-                        stay/disappear choice would be meaningless (and is ignored by
-                        the export, which uses the exit instead). */}
-                    {hasEntrance && !hasExit && (
-                        <div>
-                            <label className="text-xs text-gray-400 mb-1 block">After animation ends</label>
-                            <div className="grid grid-cols-2 gap-2">
-                                {([
-                                    { value: 'stay', label: 'Stay on banner', hint: 'Remains visible for the rest of the banner' },
-                                    { value: 'hide', label: 'Disappear', hint: 'Fades out when the banner ends' },
-                                ] as const).map((opt) => {
-                                    const active = (selectedElement.endBehavior || 'stay') === opt.value;
+    /* ---------------------------------------------------- animate tab */
+    const animateTab = (
+        <>
+            <Section
+                id="keyframe"
+                title="Keyframe"
+                action={selectedKf ? (
+                    <HeaderLink onClick={() => removeKeyframe(el.id, selectedKf.id)} icon={<Trash2 size={11} />} title="Delete this keyframe">
+                        Delete
+                    </HeaderLink>
+                ) : el.anim?.keyframes?.length ? <Badge>{el.anim.keyframes.length}</Badge> : undefined}
+                defaultOpen
+            >
+                {selectedKf ? (
+                    <>
+                        <Grid>
+                            <NumberField
+                                label="Time"
+                                step={0.1}
+                                min={0}
+                                suffix="s"
+                                value={Math.round(selectedKf.time * 100) / 100}
+                                onChange={(v) => v !== undefined && updateKeyframe(el.id, selectedKf.id, { time: v })}
+                            />
+                            <SelectField label="Easing" value={selectedKf.easing} onChange={(v) => updateKeyframe(el.id, selectedKf.id, { easing: v })}>
+                                {EASINGS.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
+                            </SelectField>
+                        </Grid>
+                        <Grid>
+                            <NumberField prefix="X" allowEmpty value={selectedKf.x} onChange={(v) => updateKeyframe(el.id, selectedKf.id, { x: v })} />
+                            <NumberField prefix="Y" allowEmpty value={selectedKf.y} onChange={(v) => updateKeyframe(el.id, selectedKf.id, { y: v })} />
+                        </Grid>
+                        <Grid cols={3}>
+                            <NumberField label="Rotation" suffix="°" value={selectedKf.rotation ?? 0} onChange={(v) => updateKeyframe(el.id, selectedKf.id, { rotation: v ?? 0 })} />
+                            <NumberField label="Scale X" step={0.1} value={selectedKf.scaleX ?? 1} onChange={(v) => updateKeyframe(el.id, selectedKf.id, { scaleX: v ?? 1 })} />
+                            <NumberField label="Scale Y" step={0.1} value={selectedKf.scaleY ?? 1} onChange={(v) => updateKeyframe(el.id, selectedKf.id, { scaleY: v ?? 1 })} />
+                        </Grid>
+                        <SliderField label="Opacity" value={selectedKf.opacity ?? 100} min={0} max={100} unit="%" onChange={(v) => updateKeyframe(el.id, selectedKf.id, { opacity: v })} />
+                    </>
+                ) : (
+                    <Hint>
+                        {el.anim?.keyframes?.length
+                            ? 'Select a diamond on the timeline to edit its values.'
+                            : 'No keyframes yet. Double-click this layer’s row on the timeline to add one.'}
+                    </Hint>
+                )}
+            </Section>
+
+            <Section
+                id="motion"
+                title="Entrance & exit"
+                action={<HeaderLink onClick={() => openStudio('in')} icon={<Sparkles size={11} />} title="Browse all presets in Animation Studio">Studio</HeaderLink>}
+            >
+                <SelectField
+                    label="Entrance"
+                    value={entranceValue}
+                    onChange={(val) => update({ enterAnimation: val === 'none' ? undefined : val, animation: val === 'none' ? undefined : val })}
+                >
+                    <option value="none">None (static)</option>
+                    {presetOptions(entranceGroups)}
+                </SelectField>
+                <Grid>
+                    <NumberField
+                        label="Duration"
+                        step={0.1}
+                        min={0.1}
+                        suffix="s"
+                        value={el.animationDuration || 0.8}
+                        onChange={(v) => v !== undefined && handleChange('animationDuration', v)}
+                    />
+                    <NumberField
+                        label="Delay"
+                        step={0.1}
+                        min={0}
+                        suffix="s"
+                        value={el.enterDelay ?? el.animationDelay ?? 0}
+                        onChange={(v) => update({ enterDelay: v ?? 0, animationDelay: v ?? 0 })}
+                    />
+                </Grid>
+                <div className="grid grid-cols-[1fr_84px] gap-2 items-end">
+                    <SelectField label="Exit" value={exitValue} onChange={(val) => handleChange('exitAnimation', val === 'none' ? undefined : val)}>
+                        <option value="none">None</option>
+                        {presetOptions(exitGroups)}
+                    </SelectField>
+                    <NumberField
+                        label="Exit at"
+                        title="Exit start delay in seconds"
+                        step={0.1}
+                        min={0}
+                        suffix="s"
+                        disabled={!el.exitAnimation}
+                        value={el.exitDelay || 0}
+                        onChange={(v) => handleChange('exitDelay', v ?? 0)}
+                    />
+                </div>
+                {/* End behaviour: only asked when the element plays an ENTRANCE but
+                    no EXIT; with an exit preset the exit itself owns the ending. */}
+                {hasEntrance && !hasExit && (
+                    <Field label="When the banner ends">
+                        <Segmented<'stay' | 'hide'>
+                            ariaLabel="After animation ends"
+                            value={el.endBehavior === 'hide' ? 'hide' : 'stay'}
+                            onChange={(v) => handleChange('endBehavior', v)}
+                            options={[
+                                { value: 'stay', label: 'Stay visible', title: 'Remains visible for the rest of the banner' },
+                                { value: 'hide', label: 'Fade out', title: 'Fades out when the banner ends' },
+                            ]}
+                        />
+                    </Field>
+                )}
+            </Section>
+
+            <Section
+                id="loop"
+                title="Loop & emphasis"
+                defaultOpen={isLoopMain}
+                action={<HeaderLink onClick={() => openStudio('loop')} icon={<Sparkles size={11} />} title="Browse all loop & emphasis presets in Animation Studio">Studio</HeaderLink>}
+            >
+                <SelectField
+                    label="Preset"
+                    value={loopValue}
+                    onChange={(val) => update({ animation: val === 'none' ? undefined : val, animationLoop: val !== 'none' })}
+                >
+                    <option value="none">None</option>
+                    {presetOptions(loopGroups)}
+                </SelectField>
+                {(isLoopMain || el.anim?.loop) ? (
+                    <Field label="Repeat">
+                        <LoopCountControl
+                            value={el.animationLoopCount}
+                            onChange={(n) => handleChange('animationLoopCount', n)}
+                            accent="#ef4444"
+                        />
+                    </Field>
+                ) : (
+                    <Hint>Pick a preset to set how many times it repeats.</Hint>
+                )}
+            </Section>
+
+            {/* Letter / word effects (Moving Letters catalog) */}
+            {isText && (
+                <Section
+                    id="text-effect"
+                    title="Text effect"
+                    defaultOpen={Boolean(el.textAnimation)}
+                    action={<HeaderLink onClick={() => openStudio('text')} icon={<Sparkles size={11} />} title="Browse all text animations in Animation Studio">Studio</HeaderLink>}
+                >
+                    <SelectField label="Effect" value={el.textAnimation || ''} onChange={(v) => update({ textAnimation: v || undefined })}>
+                        <option value="">None</option>
+                        {TEXT_ANIMATIONS.map((fx, i) => (
+                            <option key={fx.id} value={fx.id}>{String(i + 1).padStart(2, '0')} · {fx.label}</option>
+                        ))}
+                    </SelectField>
+                    {el.textAnimation && (
+                        <Grid>
+                            <NumberField
+                                label="Start"
+                                title="Seconds from the banner start before the text effect begins"
+                                min={0}
+                                step={0.1}
+                                suffix="s"
+                                value={el.textAnimationDelay ?? 0}
+                                onChange={(v) => update({ textAnimationDelay: Math.max(0, v ?? 0) })}
+                            />
+                            <NumberField
+                                label="Speed"
+                                title="Playback speed (1 = original timing)"
+                                min={0.25}
+                                max={4}
+                                step={0.25}
+                                suffix="×"
+                                value={el.textAnimationSpeed ?? 1}
+                                onChange={(v) => update({ textAnimationSpeed: Math.min(4, Math.max(0.25, v || 1)) })}
+                            />
+                        </Grid>
+                    )}
+                </Section>
+            )}
+
+            {/* Spin on top — keeps turning while the other animations play */}
+            {canSpin(el) && (
+                <SpinControls spin={el.spin} totalDuration={totalDuration} onChange={(next) => update({ spin: next })} />
+            )}
+
+            <div className="p-4">
+                <Button className="w-full" icon={<Sparkles size={13} className="text-emerald-400" />} onClick={() => openStudio('sequence')}>
+                    Sequence & stagger all layers
+                </Button>
+            </div>
+        </>
+    );
+
+    /* ------------------------------------------------------- link tab */
+    const linkTab = (
+        <>
+            {/* Click Tag / Link — the element's box becomes the clickable area */}
+            <Section
+                id="link"
+                title="Click-through"
+                action={boxAssignment?.name ? <Badge tone="ok">window.{boxAssignment.name}</Badge> : undefined}
+            >
+                {isIsi ? (
+                    <Hint>
+                        The ISI tray itself is not a click area (it would block its own scrolling). Link its logo and the
+                        links inside its text below.
+                    </Hint>
+                ) : (
+                    <>
+                        <TextField
+                            label="Link URL"
+                            value={el.linkUrl || ''}
+                            onChange={(v) => handleChange('linkUrl', v || undefined)}
+                            placeholder={isPi ? 'https://…/prescribing_information.pdf' : 'https://www.example.com/landing-page'}
+                            trailing={
+                                <IconButton
+                                    onClick={() => {
+                                        const url = normalizeLinkUrl(el.linkUrl);
+                                        if (isSafeLinkUrl(url)) window.open(url, '_blank', 'noopener,noreferrer');
+                                    }}
+                                    disabled={!isSafeLinkUrl(normalizeLinkUrl(el.linkUrl))}
+                                    title="Test this link in a new tab"
+                                >
+                                    <ExternalLink size={13} />
+                                </IconButton>
+                            }
+                        />
+                        {el.linkUrl && !isSafeLinkUrl(normalizeLinkUrl(el.linkUrl)) && (
+                            <Hint tone="warn">Only http(s), mailto, tel or relative links are exported.</Hint>
+                        )}
+                        <Field label="Open in">
+                            <Segmented<'_blank' | '_self'>
+                                ariaLabel="Open link in"
+                                value={el.linkTarget === '_self' ? '_self' : '_blank'}
+                                onChange={(v) => handleChange('linkTarget', v)}
+                                options={[{ value: '_blank', label: 'New tab' }, { value: '_self', label: 'Same window' }]}
+                            />
+                        </Field>
+                        <ClickTagSelect label="Click tag" value={el.linkClickTag} onChange={(value) => handleChange('linkClickTag', value)} />
+                        <Hint>
+                            {boxAssignment
+                                ? <>Exports as a transparent hotspot over this layer{boxAssignment.name ? <> driven by <span className="text-gray-300 font-mono">window.{boxAssignment.name}</span></> : <> with a direct <span className="text-gray-300 font-mono">href</span></>}.</>
+                                : 'Paste a URL to make this layer’s area of the banner clickable.'}
+                        </Hint>
+                    </>
+                )}
+            </Section>
+
+            {isIsi && (
+                <>
+                    <Section id="isi-logo-link" title="ISI logo link">
+                        <TextField label="Link URL" value={el.isiLogoLink || ''} onChange={(v) => handleChange('isiLogoLink', v)} placeholder="https://logo-click-through.com" />
+                        <ClickTagSelect label="Click tag" value={el.isiLogoClickTag} onChange={(value) => handleChange('isiLogoClickTag', value)} />
+                        {linkAssignment(el.id, 'isiLogo')?.name && (
+                            <Hint tone="ok"><span className="font-mono">→ window.{linkAssignment(el.id, 'isiLogo')!.name}</span></Hint>
+                        )}
+                    </Section>
+
+                    {/* Click tags for the links INSIDE the ISI text (medwatch,
+                        Prescribing Information, ...). Each anchor gets its own
+                        variable; unset entries fall back to auto-assignment. */}
+                    <Section id="isi-links" title="Links in the ISI text" action={<Badge>{isiAnchors.length}</Badge>}>
+                        {isiAnchors.length === 0 ? (
+                            <Hint>No links in the ISI text yet. Select some text in the editor and click the link button.</Hint>
+                        ) : (
+                            <div className="space-y-2">
+                                {isiAnchors.map((anchor) => {
+                                    const anchorLink = linkPlan.byElementSlot[linkKey(el.id, 'isiText', anchor.index)];
+                                    const anchorLabel = anchor.text || anchor.url || 'link';
                                     return (
-                                        <button
-                                            key={opt.value}
-                                            type="button"
-                                            onClick={() => handleChange('endBehavior', opt.value)}
-                                            title={opt.hint}
-                                            className="px-2 py-1.5 text-[11px] font-medium rounded-lg border transition text-left"
-                                            style={{
-                                                background: active ? 'rgba(245, 158, 11, 0.12)' : 'rgb(var(--ui-800))',
-                                                borderColor: active ? '#f59e0b' : 'rgb(var(--ui-600))',
-                                                color: active ? '#fbbf24' : 'rgb(var(--gray-400))',
-                                            }}
-                                        >
-                                            {opt.label}
-                                        </button>
+                                        <div key={anchor.index} className="rounded-lg bg-ui-800 p-2.5 space-y-2">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-[12px] text-gray-200 truncate" title={anchor.url || 'No usable URL'}>{anchorLabel}</span>
+                                                <span className="text-[10px] text-gray-500 font-mono shrink-0">#{anchor.index + 1}</span>
+                                            </div>
+                                            <ClickTagSelect
+                                                value={el.isiTextClickTags?.[anchor.index]}
+                                                onChange={(value) => setIsiAnchorClickTag(anchor.index, value)}
+                                            />
+                                            {anchorLink?.name ? (
+                                                <Hint tone="ok"><span className="font-mono">→ window.{anchorLink.name}</span></Hint>
+                                            ) : (
+                                                <Hint>plain href (no variable free)</Hint>
+                                            )}
+                                        </div>
                                     );
                                 })}
                             </div>
-                            <p className="text-[10px] text-gray-500 mt-1 leading-snug">
-                                {(selectedElement.endBehavior || 'stay') === 'stay'
-                                    ? 'The element stays visible after its entrance.'
-                                    : 'The element fades out when the banner ends.'}
-                            </p>
-                        </div>
-                    )}
+                        )}
+                    </Section>
+                </>
+            )}
+        </>
+    );
 
-                    {/* Stagger Sequence Shortcut */}
-                    <div className="border-t border-ui-700 pt-2.5">
-                        <button
-                            onClick={() => window.dispatchEvent(new CustomEvent('open-animation-studio', { detail: { tab: 'sequence' } }))}
-                            className="w-full bg-ui-750 hover:bg-ui-650 text-gray-300 border border-ui-600 rounded-xl px-3 py-2 text-xs font-medium transition flex items-center justify-center gap-1.5"
-                        >
-                            <Sparkles size={12} className="text-emerald-400" />
-                            <span>Sequence & Stagger All Layers</span>
-                        </button>
-                    </div>
-                </div>
-
-                {/* Loop Animation — its own section: loop/emphasis preset + repeat count */}
-                <div className="space-y-3 border-t border-ui-700 pt-4">
-                    <div className="flex items-center justify-between">
-                        <label className="text-xs font-semibold text-gray-300 uppercase tracking-wider">Loop Animation</label>
-                        <button
-                            onClick={() => window.dispatchEvent(new CustomEvent('open-animation-studio', { detail: { tab: 'loop' } }))}
-                            className="text-[11px] font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-1 transition"
-                            title="Browse all loop & emphasis presets in Animation Studio"
-                        >
-                            <Sparkles size={12} />
-                            <span>Studio</span>
-                        </button>
-                    </div>
-
-                    <div>
-                        <label className="text-xs text-gray-400 mb-1 block">Loop &amp; Emphasis</label>
-                        <select
-                            value={loopValue}
-                            onChange={(e) => {
-                                const val = e.target.value;
-                                handleChange('animation', val === 'none' ? undefined : val);
-                                handleChange('animationLoop', val !== 'none');
-                            }}
-                            className="w-full border border-ui-600 rounded-lg px-2.5 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                        >
-                            <option value="none">None</option>
-                            {loopGroups.map((group) => (
-                                <optgroup key={group.label} label={group.label}>
-                                    {group.options.map((opt) => (
-                                        <option key={opt.value} value={opt.value}>
-                                            {opt.label}
-                                        </option>
-                                    ))}
-                                </optgroup>
-                            ))}
-                        </select>
-                    </div>
-
-                    {(isLoopMain || selectedElement.anim?.loop) ? (
-                        <div>
-                            <label className="text-xs text-gray-400 mb-1.5 block">Repeat</label>
-                            <LoopCountControl
-                                value={selectedElement.animationLoopCount}
-                                onChange={(n) => handleChange('animationLoopCount', n)}
-                                accent="#f59e0b"
-                            />
-                        </div>
-                    ) : (
-                        <p className="text-[10px] text-gray-500">Pick a loop preset to set how many times it repeats.</p>
-                    )}
-                </div>
-
-                {/* Spin on top — keeps turning while the other animations play */}
-                {canSpin(selectedElement) && (
-                    <SpinControls
-                        spin={selectedElement.spin}
-                        totalDuration={totalDuration}
-                        onChange={(next) => updateElement(selectedElement.id, { spin: next })}
-                    />
-                )}
-
-                {/* Shadow */}
-                {((selectedElement.type as string) === 'rect' || (selectedElement.type as string) === 'text') && (
-                    <div className="space-y-4 border-t border-ui-700 pt-4 pb-2">
-                        <label className="text-xs font-medium text-gray-400 uppercase">Shadow</label>
-                        <div className="space-y-3">
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Blur</label>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        value={selectedElement.shadowBlur || 0}
-                                        onChange={(e) => handleChange('shadowBlur', Number(e.target.value))}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Color</label>
-                                    <input
-                                        type="color"
-                                        value={selectedElement.shadowColor || '#000000'}
-                                        onChange={(e) => handleChange('shadowColor', e.target.value)}
-                                        className="w-full h-8 rounded cursor-pointer border-none bg-transparent"
-                                    />
-                                </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Offset X</label>
-                                    <input
-                                        type="number"
-                                        value={selectedElement.shadowOffsetX || 0}
-                                        onChange={(e) => handleChange('shadowOffsetX', Number(e.target.value))}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs text-gray-400 mb-1 block">Offset Y</label>
-                                    <input
-                                        type="number"
-                                        value={selectedElement.shadowOffsetY || 0}
-                                        onChange={(e) => handleChange('shadowOffsetY', Number(e.target.value))}
-                                        className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-           
-
-                {/* Standalone PI strip element: its own layer, its own z-order. */}
-                {(selectedElement.type as string) === 'piStrip' && (
-                    <div className="space-y-3 border-t border-ui-700 pt-4 pb-6">
-                        <div className="flex items-center justify-between">
-                            <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider">PI Strip</label>
-                            {selectedElement.dockedIsiId ? (
-                                <span className="bg-emerald-500/15 text-emerald-400 text-[10px] px-1.5 py-0.5 rounded-full font-bold">Pinned in ISI</span>
-                            ) : (
-                                <span className="bg-gray-100 text-gray-600 text-[10px] px-1.5 py-0.5 rounded-full font-bold">Separate Layer</span>
-                            )}
-                        </div>
-
-                        {/* Dock to ISI: pins this strip end-to-end across the top
-                            of the chosen tray; the ISI body scrolls beneath it. */}
-                        <div>
-                            <label className="text-[11px] text-gray-400 mb-1 block">Pin inside ISI tray</label>
-                            <select
-                                value={selectedElement.dockedIsiId || ''}
-                                onChange={(e) => handleChange('dockedIsiId', e.target.value || undefined)}
-                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                            >
-                                <option value="">Not pinned (separate layer)</option>
-                                {elements.filter((t) => t.type === 'isiScroll' && t.visible !== false).map((t) => (
-                                    <option key={t.id} value={t.id}>
-                                        {t.name || `ISI ${t.id.slice(-4)}`} ({t.width || 300}×{t.height || 200})
-                                    </option>
-                                ))}
-                            </select>
-                            {selectedElement.dockedIsiId && (
-                                <p className="text-[10px] text-emerald-400 mt-1 leading-relaxed">
-                                    Pinned end-to-end across the tray's top — spans its full width and stays fixed while the ISI text scrolls underneath. Position/size on the canvas are ignored while pinned.
-                                </p>
-                            )}
-                        </div>
-
-                        <div>
-                            <label className="text-[11px] text-gray-400 mb-1 block">Strip Text</label>
-                            <input
-                                type="text"
-                                value={selectedElement.text || ''}
-                                onChange={(e) => handleChange('text', e.target.value)}
-                                placeholder="Prescribing Information"
-                                className="w-full border border-ui-700 text-underlined rounded px-2 py-1.5 text-xs focus:border-red-500  bg-ui-800 text-gray-100"
-                            />
-                        </div>
-
-                        <div>
-                            <label className="text-[11px] text-gray-400 mb-1 block">Link URL</label>
-                            <input
-                                type="text"
-                                value={selectedElement.linkUrl || ''}
-                                onChange={(e) => handleChange('linkUrl', e.target.value || undefined)}
-                                placeholder="https://.../prescribing_information.pdf"
-                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                            />
-                        </div>
-
-                        <div>
-                            <label className="text-[11px] text-gray-400 mb-1 block">Click Tag</label>
-                            <ClickTagSelect
-                                value={selectedElement.linkClickTag}
-                                onChange={(value) => handleChange('linkClickTag', value)}
-                            />
-                            {boxAssignment?.name && (
-                                <p className="text-[10px] text-emerald-400 mt-1 font-mono">
-                                    &rarr; window.{boxAssignment.name}
-                                </p>
-                            )}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                            <div>
-                                <label className="text-[11px] text-gray-400 mb-1 block">Bar BG</label>
-                                <input
-                                    type="color"
-                                    value={selectedElement.piBackground || '#E8FFF9'}
-                                    onChange={(e) => handleChange('piBackground', e.target.value)}
-                                    className="w-6 h-6 rounded cursor-pointer border border-ui-700 shadow-sm"
-                                />
-                            </div>
-                            <div>
-                                <label className="text-[11px] text-gray-400 mb-1 block">Text</label>
-                                <input
-                                    type="color"
-                                    value={selectedElement.fill || '#000000'}
-                                    onChange={(e) => handleChange('fill', e.target.value)}
-                                    className="w-6 h-6 rounded cursor-pointer border border-ui-700 shadow-sm"
-                                />
-                            </div>
-                            <div>
-                                <label className="text-[11px] text-gray-400 mb-1 block">Font Size</label>
-                                <input
-                                    type="number"
-                                    value={selectedElement.fontSize || 10}
-                                    onChange={(e) => handleChange('fontSize', Number(e.target.value))}
-                                    className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                />
-                            </div>
-                            <div>
-                                <label className="text-[11px] text-gray-400 mb-1 block">Align</label>
-                                <select
-                                    value={selectedElement.piAlign || 'left'}
-                                    onChange={(e) => handleChange('piAlign', e.target.value)}
-                                    className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                >
-                                    <option value="left">Left</option>
-                                    <option value="center">Center</option>
-                                    <option value="right">Right</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div>
-                            <label className="text-[10px] text-gray-400 uppercase font-bold tracking-tight mb-1 block">Padding</label>
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                {PI_PAD_FIELDS.map((field) => (
-                                    <div key={field.key}>
-                                        <label className="text-[10px] text-gray-500 mb-1 block">{field.label}</label>
-                                        <input
-                                            type="number"
-                                            min={0}
-                                            placeholder={String(piStrip[field.pad])}
-                                            value={selectedElement[field.key] ?? ''}
-                                            onChange={(e) => handleChange(field.key, e.target.value === '' ? undefined : Number(e.target.value))}
-                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                        />
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-
-                        <p className="text-[10px] text-gray-500 leading-relaxed">
-                            This strip is an ordinary layer: drag it, resize it, or use the Layers panel to move it
-                            above or below other elements. Its padding is its own and is never affected by the ISI
-                            tray padding.
+    return (
+        <aside data-properties-panel className="w-72 sm:w-80 bg-ui-850 border-l border-ui-600 flex flex-col min-h-0 z-10">
+            <header className="shrink-0 border-b border-ui-700/70">
+                <div className="flex items-center gap-2.5 px-4 pt-3.5 pb-1">
+                    <span className="w-8 h-8 rounded-lg bg-overlay/[0.06] text-gray-300 flex items-center justify-center shrink-0" title={info.label}>
+                        {info.icon}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                        <input
+                            type="text"
+                            value={el.name || ''}
+                            placeholder={defaultName}
+                            onChange={(e) => handleChange('name', e.target.value || undefined)}
+                            title="Rename this layer — the name shows in the Layers panel and Timeline"
+                            aria-label="Layer name"
+                            className="w-full h-7 -ml-1.5 px-1.5 rounded-md bg-transparent text-[13px] font-semibold text-gray-50 placeholder:text-gray-300 hover:bg-overlay/[0.05] focus:bg-ui-800 focus:outline-none focus:ring-2 focus:ring-red-500/30 transition"
+                        />
+                        <p className="text-[11px] text-gray-500 tabular-nums truncate">
+                            {info.label} · {Math.round(el.width || 0)} × {Math.round(el.height || 0)}
                         </p>
                     </div>
-                )}
-
-                {/* HTML Content Editor */}
-                {(selectedElement.type as string) === 'html' && (
-                    <div className="space-y-4 border-t border-ui-700 pt-4 pb-6">
-                        <div className="flex items-center justify-between">
-                            <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider">HTML Content</label>
-                        </div>
-                        
-                        <div className="space-y-2">
-                            <div>
-                                <label className="text-xs text-gray-400 font-medium mb-1.5 block">HTML Code</label>
-                                <textarea
-                                    value={selectedElement.htmlContent || ''}
-                                    onChange={(e) => handleChange('htmlContent', e.target.value)}
-                                    rows={10}
-                                    className="w-full border border-ui-600 rounded-lg px-3 py-2 text-sm focus:border-red-500 focus:ring-1 focus:ring-red-500/30 focus:outline-none resize-y bg-ui-800 transition-all font-mono"
-                                    placeholder="<div>Your HTML here...</div>"
-                                />
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* ISI Scroll Controls */}
-                {(selectedElement.type as string) === 'isiScroll' && (
-                    <div className="space-y-4 border-t border-ui-700 pt-4 pb-6">
-                        <div className="flex items-center justify-between">
-                            <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider">ISI Pro Suite</label>
-                  
-                        </div>
-                        
-                        <div className="space-y-4">
-                            {/* Content */}
-                            <div>
-                                <label className="text-xs text-gray-400 font-medium mb-1.5 block">ISI Text</label>
-                                <IsiRichTextEditor
-                                    value={selectedElement.isiText || ''}
-                                    onChange={(html) => handleChange('isiText', html)}
-                                    minHeight={180}
-                                    maxHeight={360}
-                                />
-
-                                {/* Click tags for the links INSIDE the ISI text (medwatch,
-                                    Prescribing Information, ...). Each anchor gets its own
-                                    variable; unset entries fall back to auto-assignment. */}
-                                <div className="pt-2 border-t border-ui-800">
-                                    <div className="flex items-center justify-between mb-1">
-                                        <label className="text-[10px] text-gray-400 uppercase font-bold tracking-tight">
-                                            ISI Section Links
-                                        </label>
-                                        <span className="text-[10px] text-gray-500">
-                                            {isiAnchors.length} link{isiAnchors.length === 1 ? '' : 's'}
-                                        </span>
-                                    </div>
-
-                                    {isiAnchors.length === 0 ? (
-                                        <p className="text-[10px] text-gray-500">
-                                            No links in the ISI text yet. Select some text and click the link button to make it clickable.
-                                        </p>
-                                    ) : (
-                                        <div className="space-y-1.5">
-                                            {isiAnchors.map((anchor) => {
-                                                const anchorLink = linkPlan.byElementSlot[linkKey(selectedElement.id, 'isiText', anchor.index)];
-                                                const anchorLabel = anchor.text || anchor.url || 'link';
-                                                return (
-                                                    <div key={anchor.index} className="rounded-md border border-ui-700 bg-ui-850 px-2 py-1.5">
-                                                        <div className="flex items-center justify-between gap-2">
-                                                            <span className="text-[11px] text-gray-200 truncate" title={anchor.url || 'No usable URL'}>
-                                                                {anchorLabel}
-                                                            </span>
-                                                            <span className="text-[9px] text-gray-500 font-mono shrink-0">
-                                                                #{anchor.index + 1}
-                                                            </span>
-                                                        </div>
-                                                        <div className="mt-1">
-                                                            <ClickTagSelect
-                                                                value={selectedElement.isiTextClickTags?.[anchor.index]}
-                                                                onChange={(value) => setIsiAnchorClickTag(anchor.index, value)}
-                                                            />
-                                                            {anchorLink?.name ? (
-                                                                <p className="text-[10px] text-emerald-400 mt-0.5 font-mono">
-                                                                    &rarr; window.{anchorLink.name}
-                                                                </p>
-                                                            ) : (
-                                                                <p className="text-[10px] text-gray-500 mt-0.5">
-                                                                    plain href (no variable free)
-                                                                </p>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* The PI strip is no longer part of the ISI tray. It is its own layer now,
-                                so it can be placed and z-ordered independently. */}
-                            <div className="space-y-2 border-t border-ui-700 pt-3">
-                                <div className="flex items-center justify-between">
-                                    <label className="text-[10px] text-gray-400 uppercase font-bold tracking-tight">PI Strip</label>
-                                    <span className="bg-gray-100 text-gray-600 text-[10px] px-1.5 py-0.5 rounded-full font-bold">Separate Layer</span>
-                                </div>
-                                <p className="text-[10px] text-gray-500 leading-relaxed">
-                                    The Prescribing Information strip is its own element, listed in the Layers
-                                    panel. Select it there to change its text, link, click tag, colours and
-                                    padding, or add another one from the toolbar.
-                                </p>
-                            </div>
-
-                            {/* Branding Section */}
-                            <div className="space-y-2 border-t border-ui-700 pt-3">
-                                <label className="text-[10px] text-gray-400 uppercase font-bold tracking-tight">Logo / Branding</label>
-                                <div className="grid grid-cols-1 gap-2">
-                                    <div>
-                                        <label className="text-[11px] text-gray-400 mb-1 block">Logo Link URL</label>
-                                        <input
-                                            type="text"
-                                            value={selectedElement.isiLogoLink || ''}
-                                            onChange={(e) => handleChange('isiLogoLink', e.target.value)}
-                                            placeholder="https://logo-click-through.com"
-                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-850 text-gray-100 mb-2"
-                                        />
-                                    </div>
-                                    <div className="mb-2">
-                                        <label className="text-[11px] text-gray-400 mb-1 block">Logo Click Tag</label>
-                                        <ClickTagSelect
-                                            value={selectedElement.isiLogoClickTag}
-                                            onChange={(value) => handleChange('isiLogoClickTag', value)}
-                                        />
-                                        {linkAssignment(selectedElement.id, 'isiLogo')?.name && (
-                                            <p className="text-[10px] text-emerald-400 mt-1 font-mono">
-                                                → window.{linkAssignment(selectedElement.id, 'isiLogo')!.name}
-                                            </p>
-                                        )}
-                                    </div>
-                                    <div>
-                                        <input
-                                            type="text"
-                                            value={selectedElement.isiLogoSrc || ''}
-                                            onChange={(e) => handleChange('isiLogoSrc', e.target.value)}
-                                            placeholder="https://... or upload below"
-                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-850 text-gray-100"
-                                        />
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <label className="flex-1 cursor-pointer">
-                                            <input
-                                                type="file"
-                                                accept="image/*"
-                                                className="hidden"
-                                                onChange={async (e) => {
-                                                    const file = e.target.files?.[0];
-                                                    if (!file) return;
-                                                    try {
-                                                        const res = await uploadAndSaveAsset(file, undefined, projectId || undefined);
-                                                        handleChange('isiLogoSrc', res.downloadUrl);
-                                                    } catch (err) {
-                                                        console.error('Failed to upload ISI logo:', err);
-                                                    }
-                                                    e.target.value = '';
-                                                }}
-                                            />
-                                            <div className="text-center px-3 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-500 text-xs font-medium rounded border border-red-500/30 transition-colors">
-                                                Upload Logo
-                                            </div>
-                                        </label>
-                                        {selectedElement.isiLogoSrc && (
-                                            <button
-                                                type="button"
-                                                onClick={() => handleChange('isiLogoSrc', '')}
-                                                title="Remove logo"
-                                                className="px-3 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-medium rounded border border-red-500/30 transition-colors"
-                                            >
-                                                Remove
-                                            </button>
-                                        )}
-                                    </div>
-                                    {selectedElement.isiLogoSrc && (
-                                        <div className="bg-ui-800 rounded p-2 border border-ui-700 flex items-center justify-center">
-                                            <img
-                                                src={selectedElement.isiLogoSrc}
-                                                alt="Logo preview"
-                                                className="max-h-12 object-contain"
-                                            />
-                                        </div>
-                                    )}
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <div>
-                                            <label className="text-[11px] text-gray-400 mb-1 block">Logo Width</label>
-                                            <input
-                                                type="number"
-                                                title="Logo width in pixels"
-                                                value={selectedElement.isiLogoWidth || 187}
-                                                onChange={(e) => handleChange('isiLogoWidth', Number(e.target.value))}
-                                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="text-[11px] text-gray-400 mb-1 block">Position</label>
-                                            <select
-                                                title="Logo position"
-                                                value={selectedElement.isiLogoPosition || 'bottom'}
-                                                onChange={(e) => handleChange('isiLogoPosition', e.target.value)}
-                                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                            >
-                                                <option value="top">Top</option>
-                                                <option value="bottom">Bottom</option>
-                                            </select>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Styling Section */}
-                            <div className="space-y-2 border-t border-ui-700 pt-3">
-                                <label className="text-[10px] text-gray-400 uppercase font-bold tracking-tight">Styling & Scroll</label>
-                                <div className="grid grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="text-[11px] text-gray-400 mb-1 block">BG Color</label>
-                                        <div className="flex items-center gap-2">
-                                            <input
-                                                type="color"
-                                                value={selectedElement.isiBackgroundColor || '#ffffff'}
-                                                onChange={(e) => handleChange('isiBackgroundColor', e.target.value)}
-                                                className="w-6 h-6 rounded cursor-pointer border border-ui-700 shadow-sm"
-                                            />
-                                            <span className="text-[10px] text-gray-400 font-mono">{(selectedElement.isiBackgroundColor || '#ffffff').toUpperCase()}</span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-3 mt-2">
-                                    <div className="col-span-2">
-                                        <div className="space-y-2">
-                                            <div className="flex items-center justify-between">
-                                                <label className="text-[11px] text-gray-400 mb-1 block">Padding</label>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setIsiPaddingExpanded(!isiPaddingExpanded)}
-                                                    className="text-[10px] text-gray-400 hover:text-gray-200 flex items-center gap-1"
-                                                    title={isiPaddingExpanded ? 'Collapse' : 'Expand'}
-                                                >
-                                                    {isiPaddingExpanded ? (
-                                                        <ChevronsUp size={12} />
-                                                    ) : (
-                                                        <ChevronsDown size={12} />
-                                                    )}
-                                                </button>
-                                            </div>
-                                            <div className="grid grid-cols-2 gap-2">
-                                                <div>
-                                                    <label className="text-[10px] text-gray-400 mb-1 block">All Sides</label>
-                                                    <input
-                                                        type="number"
-                                                        value={selectedElement.isiPadding ?? 10}
-                                                        onChange={(e) => handleChange('isiPadding', Number(e.target.value))}
-                                                        className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                                    />
-                                                </div>
-                                            </div>
-                                            {isiPaddingExpanded && (
-                                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-ui-700">
-                                                    <div>
-                                                        <label className="text-[10px] text-gray-400 mb-1 block">Top</label>
-                                                        <input
-                                                            type="number"
-                                                            value={selectedElement.isiPaddingTop ?? ''}
-                                                            onChange={(e) => handleChange('isiPaddingTop', e.target.value === '' ? undefined : Number(e.target.value))}
-                                                            placeholder="Auto"
-                                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                                        />
-                                                    </div>
-                                                    <div>
-                                                        <label className="text-[10px] text-gray-400 mb-1 block">Right</label>
-                                                        <input
-                                                            type="number"
-                                                            value={selectedElement.isiPaddingRight ?? ''}
-                                                            onChange={(e) => handleChange('isiPaddingRight', e.target.value === '' ? undefined : Number(e.target.value))}
-                                                            placeholder="Auto"
-                                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                                        />
-                                                    </div>
-                                                    <div>
-                                                        <label className="text-[10px] text-gray-400 mb-1 block">Bottom</label>
-                                                        <input
-                                                            type="number"
-                                                            value={selectedElement.isiPaddingBottom ?? ''}
-                                                            onChange={(e) => handleChange('isiPaddingBottom', e.target.value === '' ? undefined : Number(e.target.value))}
-                                                            placeholder="Auto"
-                                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                                        />
-                                                    </div>
-                                                    <div>
-                                                        <label className="text-[10px] text-gray-400 mb-1 block">Left</label>
-                                                        <input
-                                                            type="number"
-                                                            value={selectedElement.isiPaddingLeft ?? ''}
-                                                            onChange={(e) => handleChange('isiPaddingLeft', e.target.value === '' ? undefined : Number(e.target.value))}
-                                                            placeholder="Auto"
-                                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                                        />
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    {/* Margin Section */}
-                                    <div className="col-span-2">
-                                        <div className="space-y-2">
-                                            <div className="flex items-center justify-between">
-                                                <label className="text-[11px] text-gray-400 mb-1 block">Margin</label>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setIsiMarginExpanded(!isiMarginExpanded)}
-                                                    className="text-[10px] text-gray-400 hover:text-gray-200 flex items-center gap-1"
-                                                    title={isiMarginExpanded ? 'Collapse' : 'Expand'}
-                                                >
-                                                    {isiMarginExpanded ? (
-                                                        <ChevronsUp size={12} />
-                                                    ) : (
-                                                        <ChevronsDown size={12} />
-                                                    )}
-                                                </button>
-                                            </div>
-                                            <div className="grid grid-cols-2 gap-2">
-                                                <div>
-                                                    <label className="text-[10px] text-gray-400 mb-1 block">All Sides</label>
-                                                    <input
-                                                        type="number"
-                                                        value={selectedElement.isiMargin ?? 0}
-                                                        onChange={(e) => handleChange('isiMargin', Number(e.target.value))}
-                                                        className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                                    />
-                                                </div>
-                                            </div>
-                                            {isiMarginExpanded && (
-                                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-ui-700">
-                                                    <div>
-                                                        <label className="text-[10px] text-gray-400 mb-1 block">Top</label>
-                                                        <input
-                                                            type="number"
-                                                            value={selectedElement.isiMarginTop ?? ''}
-                                                            onChange={(e) => handleChange('isiMarginTop', e.target.value === '' ? undefined : Number(e.target.value))}
-                                                            placeholder="Auto"
-                                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                                        />
-                                                    </div>
-                                                    <div>
-                                                        <label className="text-[10px] text-gray-400 mb-1 block">Right</label>
-                                                        <input
-                                                            type="number"
-                                                            value={selectedElement.isiMarginRight ?? ''}
-                                                            onChange={(e) => handleChange('isiMarginRight', e.target.value === '' ? undefined : Number(e.target.value))}
-                                                            placeholder="Auto"
-                                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                                        />
-                                                    </div>
-                                                    <div>
-                                                        <label className="text-[10px] text-gray-400 mb-1 block">Bottom</label>
-                                                        <input
-                                                            type="number"
-                                                            value={selectedElement.isiMarginBottom ?? ''}
-                                                            onChange={(e) => handleChange('isiMarginBottom', e.target.value === '' ? undefined : Number(e.target.value))}
-                                                            placeholder="Auto"
-                                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                                        />
-                                                    </div>
-                                                    <div>
-                                                        <label className="text-[10px] text-gray-400 mb-1 block">Left</label>
-                                                        <input
-                                                            type="number"
-                                                            value={selectedElement.isiMarginLeft ?? ''}
-                                                            onChange={(e) => handleChange('isiMarginLeft', e.target.value === '' ? undefined : Number(e.target.value))}
-                                                            placeholder="Auto"
-                                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                                        />
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    <div>
-                                        <label className="text-[11px] text-gray-400 mb-1 block">Track Color</label>
-                                        <div className="flex items-center gap-2">
-                                            <input
-                                                type="color"
-                                                value={selectedElement.isiScrollbarColor || '#006937'}
-                                                onChange={(e) => handleChange('isiScrollbarColor', e.target.value)}
-                                                className="w-6 h-6 rounded cursor-pointer border border-ui-700 shadow-sm"
-                                            />
-                                            <span className="text-[10px] text-gray-400 font-mono">{(selectedElement.isiScrollbarColor || '#006937').toUpperCase()}</span>
-                                        </div>
-                                    </div>
-                                    <div>
-                                        <label className="text-[11px] text-gray-400 mb-1 block">Indicator</label>
-                                        <div className="flex items-center gap-2">
-                                            <input
-                                                type="color"
-                                                value={selectedElement.isiScrollbarTrackColor || '#f2f2f2'}
-                                                onChange={(e) => handleChange('isiScrollbarTrackColor', e.target.value)}
-                                                className="w-6 h-6 rounded cursor-pointer border border-ui-700 shadow-sm"
-                                            />
-                                            <span className="text-[10px] text-gray-400 font-mono">{(selectedElement.isiScrollbarTrackColor || '#f2f2f2').toUpperCase()}</span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="space-y-2 border-t border-ui-700 pt-3 mt-3">
-                                    <label className="text-[10px] text-gray-400 uppercase font-bold tracking-tight">Scrollbar Size &amp; Spacing</label>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <div>
-                                            <label className="text-[11px] text-gray-400 mb-1 block">Height (%)</label>
-                                            <input
-                                                type="number"
-                                                title="Scrollbar height as a percent of the content body"
-                                                min={1}
-                                                max={100}
-                                                value={selectedElement.isiScrollbarHeight ?? 66}
-                                                onChange={(e) => handleChange('isiScrollbarHeight', Number(e.target.value))}
-                                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="text-[11px] text-gray-400 mb-1 block">Width (px)</label>
-                                            <input
-                                                type="number"
-                                                title="Scrollbar width in pixels"
-                                                value={selectedElement.isiScrollbarWidth ?? 8}
-                                                onChange={(e) => handleChange('isiScrollbarWidth', Number(e.target.value))}
-                                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="text-[11px] text-gray-400 mb-1 block">Padding</label>
-                                            <input
-                                                type="number"
-                                                title="Padding inside the scrollbar track"
-                                                value={selectedElement.isiScrollbarPadding ?? 0}
-                                                onChange={(e) => handleChange('isiScrollbarPadding', Number(e.target.value))}
-                                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="text-[11px] text-gray-400 mb-1 block">Margin Top</label>
-                                            <input
-                                                type="number"
-                                                title="Offset the scrollbar from the top (defaults to 5px)"
-                                                value={selectedElement.isiScrollbarMarginTop ?? 5}
-                                                onChange={(e) => handleChange('isiScrollbarMarginTop', Number(e.target.value))}
-                                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="text-[11px] text-gray-400 mb-1 block">Margin Right</label>
-                                            <input
-                                                type="number"
-                                                title="Offset the scrollbar from the right edge"
-                                                value={selectedElement.isiScrollbarMarginRight ?? 3}
-                                                onChange={(e) => handleChange('isiScrollbarMarginRight', Number(e.target.value))}
-                                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                            />
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Typography Section */}
-                            <div className="space-y-2 border-t border-ui-700 pt-3">
-                                <label className="text-[10px] text-gray-400 uppercase font-bold tracking-tight">ISI Typography</label>
-
-                                <div className="grid grid-cols-2 gap-2">
-                                    <div>
-                                        <label className="text-[11px] text-gray-400 mb-1 block">Font Size</label>
-                                        <input
-                                            type="number"
-                                            min="6"
-                                            title="ISI font size"
-                                            value={selectedElement.fontSize || 12}
-                                            onChange={(e) => handleChange('fontSize', Number(e.target.value))}
-                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="text-[11px] text-gray-400 mb-1 block">Font Color</label>
-                                        <div className="flex items-center gap-2">
-                                            <input
-                                                type="color"
-                                                title="ISI font color"
-                                                value={selectedElement.fill || '#000000'}
-                                                onChange={(e) => handleChange('fill', e.target.value)}
-                                                className="w-6 h-6 rounded cursor-pointer border border-ui-700 shadow-sm"
-                                            />
-                                            <span className="text-[10px] text-gray-400 font-mono">{(selectedElement.fill || '#000000').toUpperCase()}</span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="mt-2">
-                                    <label className="text-[11px] text-gray-400 mb-1 block">Font Style</label>
-                                    <div className="flex bg-ui-750 p-1 rounded-md w-fit gap-1">
-                                        <button
-                                            onClick={() => handleChange('isiFontWeight', selectedElement.isiFontWeight === 'bold' ? 'normal' : 'bold')}
-                                            className={`p-1.5 rounded ${selectedElement.isiFontWeight === 'bold' ? 'bg-ui-850 shadow-sm text-red-500' : 'text-gray-400'}`}
-                                            title="Bold"
-                                        >
-                                            <Bold size={14} />
-                                        </button>
-                                        <button
-                                            onClick={() => handleChange('isiFontStyle', selectedElement.isiFontStyle === 'italic' ? 'normal' : 'italic')}
-                                            className={`p-1.5 rounded ${selectedElement.isiFontStyle === 'italic' ? 'bg-ui-850 shadow-sm text-red-500' : 'text-gray-400'}`}
-                                            title="Italic"
-                                        >
-                                            <Italic size={14} />
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-2 mt-2">
-                                    <div>
-                                        <label className="text-[11px] text-gray-400 mb-1 block">Line Height</label>
-                                        <input
-                                            type="number"
-                                            step="0.1"
-                                            min={0.5}
-                                            max={4}
-                                            title="Line height of the whole ISI (× font size). Leave empty for the standard 14px lines. Single paragraphs can be changed in the ISI text toolbar."
-                                            placeholder="Auto"
-                                            value={selectedElement.isiLineHeight ?? ''}
-                                            onChange={(e) => handleChange('isiLineHeight', e.target.value === '' ? undefined : Number(e.target.value))}
-                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="text-[11px] text-gray-400 mb-1 block">Spacing</label>
-                                        <input
-                                            type="number"
-                                            step="0.1"
-                                            title="Letter spacing"
-                                            value={selectedElement.isiLetterSpacing || 0}
-                                            onChange={(e) => handleChange('isiLetterSpacing', Number(e.target.value))}
-                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                        />
-                                    </div>
-                                </div>
-                                <div className="grid grid-cols-2 gap-2 mt-2">
-                                    <div className="col-span-2">
-                                        <label className="text-[11px] text-gray-400 mb-1 block">Font Family</label>
-                                        <select
-                                            title="Font family"
-                                            value={selectedElement.isiFontFamily || 'Arial, Helvetica, sans-serif'}
-                                            onChange={(e) => handleChange('isiFontFamily', e.target.value)}
-                                            className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                        >
-                                            <option value="Arial, Helvetica, sans-serif">Sans Serif (System)</option>
-                                            <option value="'Times New Roman', serif">Times New Roman</option>
-                                            <option value="'Courier New', monospace">Courier New</option>
-                                            <option value="Georgia, serif">Georgia</option>
-                                            <option value="Verdana, sans-serif">Verdana</option>
-                                            <option value="'Trebuchet MS', sans-serif">Trebuchet MS</option>
-                                            <option value="'Lucida Sans', sans-serif">Lucida Sans</option>
-                                            <option value="Tahoma, sans-serif">Tahoma</option>
-                                            <option value="Impact, sans-serif">Impact</option>
-                                            <option value="'Comic Sans MS', cursive">Comic Sans MS</option>
-                                            <optgroup label="Web Fonts">
-                                                {WEB_FONTS.map((f) => (
-                                                    <option key={f.family} value={f.value} style={{ fontFamily: f.value }}>{f.family}</option>
-                                                ))}
-                                            </optgroup>
-                                        </select>
-                                    </div>
-                                </div>
-
-                                {/* Bullet list spacing. Exported by the same helper that
-                                    styles the canvas overlay, so the preview and the
-                                    downloaded banner always match. */}
-                                <div className="mt-2 pt-2 border-t border-ui-800">
-                                    <div className="flex items-center justify-between mb-1">
-                                        <label className="text-[11px] text-gray-400">Bullet Spacing</label>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                if (!selectedElement) return;
-                                                updateElement(selectedElement.id, {
-                                                    isiBulletSpacing: undefined,
-                                                    isiBulletIndent: undefined,
-                                                    isiBulletGap: undefined,
-                                                });
-                                            }}
-                                            title="Reset bullet spacing to the default"
-                                            className="text-[10px] text-gray-500 hover:text-red-500 transition"
-                                        >
-                                            Reset
-                                        </button>
-                                    </div>
-                                    <div className="grid grid-cols-3 gap-2">
-                                        <div>
-                                            <label className="text-[10px] text-gray-500 mb-1 block" title="Vertical gap between bullet items">Gap</label>
-                                            <input
-                                                type="number"
-                                                min={0}
-                                                step={1}
-                                                value={bulletSpacing.spacing}
-                                                onChange={(e) => handleChange('isiBulletSpacing', e.target.value === '' ? undefined : Number(e.target.value))}
-                                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="text-[10px] text-gray-500 mb-1 block" title="Left indent of the bullet list">Indent</label>
-                                            <input
-                                                type="number"
-                                                min={0}
-                                                step={1}
-                                                value={bulletSpacing.indent}
-                                                onChange={(e) => handleChange('isiBulletIndent', e.target.value === '' ? undefined : Number(e.target.value))}
-                                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="text-[10px] text-gray-500 mb-1 block" title="Gap between the bullet glyph and the text">Bullet Gap</label>
-                                            <input
-                                                type="number"
-                                                min={0}
-                                                step={1}
-                                                value={bulletSpacing.gap}
-                                                onChange={(e) => handleChange('isiBulletGap', e.target.value === '' ? undefined : Number(e.target.value))}
-                                                className="w-full border border-ui-700 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                            />
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="pt-2 border-t border-ui-800 space-y-2">
-                                <div className="flex items-center gap-2">
-                                    <input
-                                        type="checkbox"
-                                        id="isiAutoStart"
-                                        checked={selectedElement.isiAutoStart !== false}
-                                        onChange={(e) => handleChange('isiAutoStart', e.target.checked)}
-                                        className="rounded border-ui-550 text-red-500 focus:ring-red-500 h-3 w-3"
-                                    />
-                                    <label htmlFor="isiAutoStart" className="text-[11px] text-gray-200 font-medium" title="Automatically scroll the ISI content. Runs on the ISI tray's own timeline — independent of the banner animation.">
-                                        Auto ISI Scroll
-                                    </label>
-                                </div>
-
-                                {/* Start delay + scroll duration for the auto-scroll (ISI's own clock) */}
-                                <div className="flex items-center gap-2 pl-5">
-                                    <label className="text-[11px] text-gray-300 whitespace-nowrap" title="Seconds the ISI tray waits (holding at the top) before the auto-scroll begins. Measured on the ISI tray's own clock — independent of the banner animation.">
-                                        Start scrolling at
-                                    </label>
-                                    <input
-                                        type="number"
-                                        min={0}
-                                        step={0.1}
-                                        value={selectedElement.isiStartDelay || 0}
-                                        onChange={(e) => handleChange('isiStartDelay', Math.max(0, Number(e.target.value) || 0))}
-                                        title="Seconds the ISI tray waits (holding at the top) before the auto-scroll begins. Measured on the ISI tray's own clock — independent of the banner animation."
-                                        className="w-16 border border-ui-700 rounded px-2 py-1 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                    <span className="text-[11px] text-gray-400">secs</span>
-                                </div>
-                                <div className="flex items-center gap-2 pl-5">
-                                    <label className="text-[11px] text-gray-300 whitespace-nowrap" title="How long (seconds) the ISI content takes to scroll top→bottom before resetting to the top (ISI tray's own timeline)">
-                                        Scroll duration
-                                    </label>
-                                    <input
-                                        type="number"
-                                        min={1}
-                                        step={1}
-                                        value={selectedElement.isiScrollDuration || 60}
-                                        onChange={(e) => handleChange('isiScrollDuration', Math.max(1, Number(e.target.value) || 60))}
-                                        title="How long (seconds) the ISI content takes to scroll top→bottom before resetting to the top (ISI tray's own timeline)"
-                                        className="w-16 border border-ui-700 rounded px-2 py-1 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                    <span className="text-[11px] text-gray-400">secs</span>
-                                    <span className="text-[10px] text-gray-500">· then holds</span>
-                                </div>
-                                <div className="flex items-center gap-2 pl-5">
-                                    <label className="text-[11px] text-gray-300 whitespace-nowrap" title="Seconds the ISI tray holds at the bottom after the content has fully scrolled, before it resets to the top. Measured on the ISI tray's own clock — independent of the banner animation.">
-                                        Hold at bottom
-                                    </label>
-                                    <input
-                                        type="number"
-                                        min={0}
-                                        step={0.5}
-                                        value={selectedElement.isiHoldDuration ?? 3}
-                                        onChange={(e) => handleChange('isiHoldDuration', Math.max(0, Number(e.target.value) || 0))}
-                                        title="Seconds the ISI tray holds at the bottom after the content has fully scrolled, before it resets to the top. Measured on the ISI tray's own clock — independent of the banner animation."
-                                        className="w-16 border border-ui-700 rounded px-2 py-1 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
-                                    />
-                                    <span className="text-[11px] text-gray-400">secs</span>
-                                    <span className="text-[10px] text-gray-500">· then resets to top</span>
-                                </div>
-                                <p className="text-[10px] text-gray-500 pl-5 leading-snug">
-                                    Hovering the tray pauses the scroll in preview and in the downloaded HTML.
-                                </p>
-                            </div>
-                         </div>
-                     </div>
-                 )}
-             </div>
-         </div>
-  
+                    <IconButton onClick={() => duplicateElement(el.id)} title="Duplicate (Ctrl + D)"><Copy size={15} /></IconButton>
+                    <IconButton onClick={() => removeElement(el.id)} title="Delete (Del)"><Trash2 size={15} /></IconButton>
+                </div>
+                <PanelTabs<Tab>
+                    value={tab}
+                    onChange={setTab}
+                    tabs={[
+                        { value: 'design', label: 'Design' },
+                        { value: 'animate', label: 'Animate', dot: hasMotion },
+                        { value: 'link', label: 'Link', dot: hasLink },
+                    ]}
+                />
+            </header>
+            <div className="flex-1 overflow-y-auto overflow-x-hidden" key={tab}>
+                {tab === 'design' && designTab}
+                {tab === 'animate' && animateTab}
+                {tab === 'link' && linkTab}
+            </div>
+        </aside>
     );
 };

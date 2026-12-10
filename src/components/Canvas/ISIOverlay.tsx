@@ -17,6 +17,16 @@ interface ISIOverlayProps {
   registerBox?: (node: HTMLDivElement | null) => void;
 }
 
+/**
+ * Element that receives pointer / wheel events over the tray. The tray and its
+ * overlay layer are click-through in edit mode, and that layer is a SIBLING of
+ * the Konva stage, so events over the tray land on the canvas and never bubble
+ * through it. Listening on the artboard wrapper (which holds both the stage and
+ * the overlay layer) catches them; handlers hit-test the tray rect.
+ */
+const getEventZone = (container: HTMLElement): HTMLElement =>
+  container.parentElement?.parentElement || container.parentElement || container;
+
 export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = false, allElements, registerBox }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -26,6 +36,11 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
   const contentRef = useRef<HTMLDivElement>(null);
   const [scrollY, setScrollY] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
+  // Inner height of the scrollbar track (its clientHeight, like the exported
+  // banner reads). The indicator travels over exactly this, so it reaches the
+  // bottom of the track when the content reaches its end.
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [trackHeight, setTrackHeight] = useState(0);
 
   // Pinned PI header: a strip with dockedIsiId === this tray's id (and still
   // visible) renders INSIDE the tray — end-to-end across the top — instead of
@@ -198,6 +213,16 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
     return () => ro.disconnect();
   }, [element.isiText, element.isiLogoSrc, element.fontSize, element.isiLineHeight, element.width, element.height]);
 
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const measure = () => setTrackHeight(track.clientHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(track);
+    return () => ro.disconnect();
+  }, []);
+
   // Mouse wheel over the ISI tray: scroll up/down manually. Works in edit mode
   // AND during preview — the ISI never requires the Play/Preview button. The
   // tray is click-through in edit mode (so the Konva shell underneath stays
@@ -208,8 +233,9 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const zone = container.parentElement || container;
+    const zone = getEventZone(container);
     const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) return; // leave pinch / ctrl+wheel zoom alone
       const rect = container.getBoundingClientRect();
       if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) return;
       const max = getMaxScroll();
@@ -242,7 +268,7 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const zone = container.parentElement || container;
+    const zone = getEventZone(container);
 
     const hits = (x: number, y: number) => {
       const rect = container.getBoundingClientRect();
@@ -292,7 +318,9 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
     if (max <= 0) return;
     const rect = track.getBoundingClientRect();
     if (rect.height <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    // Map the pointer to the indicator's centre so the thumb stays under it.
+    const travel = Math.max(1, rect.height - 13);
+    const ratio = Math.max(0, Math.min(1, (clientY - rect.top - 13 / 2) / travel));
     manualOffsetRef.current = ratio * max;
     applyScroll(manualOffsetRef.current);
   }, [applyScroll, getMaxScroll]);
@@ -364,6 +392,9 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
   const bodyHeight = Math.max(0, trayHeight - pinnedHeight);
   const maxScroll = contentHeight - bodyHeight;
   const logoWidth = element.isiLogoWidth || 187;
+  const INDICATOR_HEIGHT = 13;
+  const indicatorTravel = Math.max(0, trackHeight - INDICATOR_HEIGHT);
+  const indicatorTop = maxScroll > 0 ? Math.min(1, Math.max(0, scrollY / maxScroll)) * indicatorTravel : 0;
 
   return (
     <div
@@ -486,6 +517,7 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
         {/* iScroll-style scrollbar (green track + fixed 13px light indicator).
             Interactive: drag the indicator or click the track to scroll up/down. */}
         <div
+          ref={trackRef}
           className="iScrollVerticalScrollbar iScrollLoneScrollbar"
           onPointerDown={handleScrollbarPointerDown}
           onPointerMove={handleScrollbarPointerMove}
@@ -495,6 +527,7 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
             top: 0,
             right: element.isiScrollbarMarginRight ?? 3,
             height: `${element.isiScrollbarHeight ?? 66}%`,
+            boxSizing: 'border-box',
             width: element.isiScrollbarWidth ?? 8,
             padding: element.isiScrollbarPadding ?? 0,
             marginTop: element.isiScrollbarMarginTop ?? 5,
@@ -513,12 +546,14 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
             className="iScrollIndicator"
             style={{
               width: 6,
-              height: 13,
+              height: INDICATOR_HEIGHT,
               right: 1,
               position: 'absolute',
               background: indicatorColor,
               borderRadius: 5,
-              top: `${Math.min(maxScroll > 0 ? (scrollY / maxScroll) * ((bodyHeight - 25) * 0.66 - 13) : 0, Math.max(0, (bodyHeight - 25) * 0.66 - 13))}px`,
+              top: indicatorTop,
+              // Same easing as the content's translateY, so both move together.
+              transition: 'top 0.1s linear',
             }}
           />
         </div>

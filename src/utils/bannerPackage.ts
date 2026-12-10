@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import type { DesignElement } from '../store/designStore';
 import { getElementBaseState, getElementKeyframes, getElementTransformOffset, getSpinPlan } from './keyframes';
 import { escapeHtml, sanitizeRichText } from './richText';
+import { shapeSvgMarkup } from './shapePaths';
 import {
     applyIsiTextClickTags,
     buildAnimationStartEvent,
@@ -400,10 +401,10 @@ export async function buildBannerPackage({
             );
         } else if ((el as any).type === 'rect') {
             htmlBodyParts.push('          <div id="' + id + '" class="element"></div>');
-            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 200) + 'px; z-index: ' + z + '; background: ' + getCssBackground(el) + '; border-radius: ' + (el.cornerRadius || 0) + 'px; ' + (el.stroke ? 'border: ' + (el.strokeWidth || 1) + 'px solid ' + el.stroke + ';' : '') + ' transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
+            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 200) + 'px; z-index: ' + z + '; background: ' + getCssBackground(el) + '; border-radius: ' + (el.cornerRadius || 0) + 'px; ' + (el.stroke ? 'border: ' + (el.strokeWidth || 1) + 'px solid ' + el.stroke + ';' : '') + (getTextShadowCss(el) ? ' box-shadow: ' + getTextShadowCss(el) + ';' : '') + ' transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
         } else if ((el as any).type === 'circle') {
             htmlBodyParts.push('          <div id="' + id + '" class="element"></div>');
-            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 100) + 'px; height: ' + (el.width || 100) + 'px; z-index: ' + z + '; background: ' + getCssBackground(el) + '; border-radius: 50%; ' + (el.stroke ? 'border: ' + (el.strokeWidth || 1) + 'px solid ' + el.stroke + ';' : '') + ' transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
+            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 100) + 'px; height: ' + (el.width || 100) + 'px; z-index: ' + z + '; background: ' + getCssBackground(el) + '; border-radius: 50%; ' + (el.stroke ? 'border: ' + (el.strokeWidth || 1) + 'px solid ' + el.stroke + ';' : '') + (getTextShadowCss(el) ? ' box-shadow: ' + getTextShadowCss(el) + ';' : '') + ' transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
         } else if (el.type === 'line') {
             // A horizontal rule the size of the element box; rotation comes from
             // the shared transform CSS like every other element.
@@ -487,7 +488,7 @@ export async function buildBannerPackage({
         } else if (el.type === 'shape' && el.path) {
             htmlBodyParts.push(
                 '          <div id="' + id + '" class="element">',
-                '            <svg width="100%" height="100%" viewBox="0 0 24 24" preserveAspectRatio="none"><path d="' + el.path + '" fill="' + (el.fill || '#000000') + '" /></svg>',
+                '            ' + shapeSvgMarkup(el),
                 '          </div>',
             );
             cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 50) + 'px; height: ' + (el.height || 50) + 'px; z-index: ' + z + '; }');

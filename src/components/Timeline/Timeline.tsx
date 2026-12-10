@@ -9,8 +9,8 @@ import {
 import { useMediaQuery, BREAKPOINTS } from '../../hooks/useMediaQuery';
 import { useDesignStore, getSelectedIds, type DesignElement } from '../../store/designStore';
 import {
-  buildLayerRows,
-  moveLayerRow,
+  buildFrontFirstRows,
+  moveFrontFirstRow,
   rowSpan,
   shiftElementTiming,
   type LayerRow,
@@ -18,6 +18,7 @@ import {
 import { seekAllMasters } from '../Canvas/AnimationHelpers';
 import {
   getElementBaseState,
+  getElementPoseAt,
   type ElementAnimationSegment,
 } from '../../utils/keyframes';
 import { buildTrackModel, type TrackSegment } from './trackModel';
@@ -133,7 +134,8 @@ export const Timeline: React.FC = () => {
   const selectedSet = useMemo(() => new Set(selection), [selection]);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
-  const rows = useMemo(() => buildLayerRows(elements, collapsedGroups), [elements, collapsedGroups]);
+  // Front-most layer at the top, like the Layers panel; new layers appear first.
+  const rows = useMemo(() => buildFrontFirstRows(elements, collapsedGroups), [elements, collapsedGroups]);
   const selectedGroupIds = useMemo(
     () => [...new Set(elements.filter((el) => selectedSet.has(el.id) && el.groupId).map((el) => el.groupId as string))],
     [elements, selectedSet],
@@ -422,13 +424,16 @@ export const Timeline: React.FC = () => {
     if (!selectedId) return;
     const el = elements.find((x) => x.id === selectedId);
     if (!el) return;
-    const base = getElementBaseState(el);
+    // Capture the pose on screen at the playhead (mid-move, mid-entrance…),
+    // not the resting pose, so adding a keyframe never makes the layer jump.
+    const pose = getElementPoseAt(el, playheadTime, totalDuration);
+    const r2 = (v: number) => Math.round(v * 100) / 100;
     recordCanvasKeyframe(el.id, {
-      x: base.x,
-      y: base.y,
-      scaleX: base.scaleX,
-      scaleY: base.scaleY,
-      rotation: base.rotation,
+      x: r2(pose.x),
+      y: r2(pose.y),
+      scaleX: r2(pose.scaleX),
+      scaleY: r2(pose.scaleY),
+      rotation: r2(pose.rotation),
     });
   };
 
@@ -598,7 +603,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
     if (!d) return;
     rowDragRef.current = null;
     if (d.thresholdPassed) {
-      const next = moveLayerRow(elements, rows, d.fromIndex, d.overIndex);
+      const next = moveFrontFirstRow(elements, rows, d.fromIndex, d.overIndex);
       if (next) setElementOrder(next);
     }
     setRowDragOver(null);
@@ -907,9 +912,11 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
             onClick={toggleAutoKeyframe}
             className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] transition"
             style={iconBtn(autoKeyframe)}
+            data-autokey-toggle
+            aria-pressed={autoKeyframe}
             title={autoKeyframe
-              ? 'Auto-Keyframe ON: moving or scaling on canvas records keyframes at the playhead'
-              : 'Auto-Keyframe OFF: click to record canvas moves as keyframes'}
+              ? 'Auto-Keyframe ON: move the playhead, then drag / scale / rotate a layer on the canvas — it animates from where it was to where you put it (a keyframe is recorded at the playhead). Click to turn off.'
+              : 'Auto-Keyframe OFF: turn on, move the playhead, then drag or scale a layer to animate it'}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${autoKeyframe ? 'animate-pulse' : ''}`} style={{ background: autoKeyframe ? ACCENT : 'rgb(var(--ui-400))' }} />
             {isLgW && 'Auto-key'}
@@ -924,11 +931,18 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
           </button>
           <button
             onClick={() => window.dispatchEvent(new CustomEvent('open-animation-studio', { detail: { tab: 'in' } }))}
-            className="p-1.5 rounded-md transition"
-            style={iconBtn()}
+            data-studio-button
+            className="shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold text-white transition hover:brightness-110 active:scale-[0.97]"
+            style={{
+              background: `linear-gradient(180deg, #f6845f 0%, ${ACCENT} 100%)`,
+              border: `1px solid ${alpha(ACCENT, 0.9)}`,
+              boxShadow: `0 2px 10px ${alpha(ACCENT, 0.4)}, inset 0 1px 0 rgba(255,255,255,0.25)`,
+            }}
             title="Open Animation Studio"
+            aria-label="Open Animation Studio"
           >
-            <Sparkles size={13} />
+            <Sparkles size={13} fill="currentColor" />
+            Studio
           </button>
           <div style={{ width: 1, height: 16, background: 'rgb(var(--ui-650))' }} />
           <button onClick={() => setLoop(!loop)} className="p-1.5 rounded-md transition" style={iconBtn(loop)} title="Loop playback">

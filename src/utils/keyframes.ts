@@ -1,3 +1,4 @@
+import gsap from 'gsap';
 import type { AnimationKeyframe, DesignElement } from '../store/designStore';
 import { ANIMISTA_ANIMATIONS, animationLabel, isAnimistaLoop } from './animations';
 
@@ -535,6 +536,80 @@ export const getElementKeyframes = (el: DesignElement, totalDuration?: number): 
     }
 
     return out.sort((a, b) => a.time - b.time);
+};
+
+/** Visual channels a keyframe can animate (what canvas edits and sampling care about). */
+export const POSE_CHANNELS = ['x', 'y', 'rotation', 'scaleX', 'scaleY', 'opacity', 'blur'] as const;
+export type PoseChannel = (typeof POSE_CHANNELS)[number];
+
+const easeAt = (easing: string | undefined, progress: number): number => {
+    const ease = gsap.parseEase(easing || 'power1.inOut');
+    return typeof ease === 'function' ? ease(progress) : progress;
+};
+
+/**
+ * The element's pose at time `t` of `frames`, exactly as the canvas timeline
+ * plays it (see buildElementTimeline): before the first frame the element holds
+ * that frame; each later frame tweens the channels it sets, from the previous
+ * frame's time to its own, with its own easing; channels a frame leaves unset
+ * hold. Used so canvas edits record what is actually on screen.
+ */
+export const samplePoseAt = (frames: AnimationKeyframe[], t: number, base: ElementBaseState): ElementBaseState => {
+    const sorted = [...frames].sort((a, b) => a.time - b.time);
+    const state: ElementBaseState = { ...base };
+    if (sorted.length === 0) return state;
+    POSE_CHANNELS.forEach((ch) => {
+        const v = sorted[0][ch];
+        if (v !== undefined) state[ch] = v;
+    });
+    for (let i = 1; i < sorted.length; i++) {
+        const from = sorted[i - 1].time;
+        if (t <= from) break;
+        const frame = sorted[i];
+        const span = frame.time - from;
+        const progress = span <= 0 ? 1 : Math.min(1, (t - from) / span);
+        const k = progress >= 1 ? 1 : easeAt(frame.easing, progress);
+        POSE_CHANNELS.forEach((ch) => {
+            const target = frame[ch];
+            if (target !== undefined) state[ch] = state[ch] + (target - state[ch]) * k;
+        });
+        if (progress < 1) break;
+    }
+    return state;
+};
+
+/** The pose the element shows at banner time `t` (entrance, keyframes, exit and all). */
+export const getElementPoseAt = (el: DesignElement, t: number, totalDuration?: number): ElementBaseState =>
+    samplePoseAt(getElementKeyframes(el, totalDuration), t, getElementBaseState(el));
+
+/**
+ * Turns the element's entrance preset into hand-set keyframes on the banner's
+ * own clock (the entrance frames, then the existing keyframes shifted to play
+ * after it), so a keyframe can be recorded in the middle of the entrance.
+ * Returns the element unchanged when it has no entrance. `bakedIds` lists the
+ * keyframes that came from the entrance.
+ */
+export const bakeEntrance = (el: DesignElement): { element: DesignElement; bakedIds: string[] } => {
+    const hasKeyframes = !!el.anim && el.anim.keyframes.length > 0;
+    const preset = hasKeyframes ? keyframeEntrance(el) : getEntrancePreset(el);
+    if (!preset) return { element: el, bakedIds: [] };
+    const enter = entranceFrames(hasKeyframes ? getRestingElement(el) : el, preset).map((f) => ({ ...f, id: uid() }));
+    if (enter.length === 0) return { element: el, bakedIds: [] };
+    const enterEnd = Math.max(...enter.map((f) => f.time));
+    const shifted = (el.anim?.keyframes || []).map((f) => ({ ...f, time: Math.round((f.time + enterEnd) * 100) / 100 }));
+    const keyframes = [...enter, ...shifted].sort((a, b) => a.time - b.time);
+    return {
+        element: {
+            ...el,
+            enterAnimation: 'none',
+            // The entrance pickers mirror the entrance onto `animation`.
+            animation: el.animation === preset ? 'none' : el.animation,
+            enterDelay: undefined,
+            animationDelay: undefined,
+            anim: { ...(el.anim || { keyframes: [] }), keyframes },
+        },
+        bakedIds: enter.map((f) => f.id),
+    };
 };
 
 /** Reads the visual channels of a keyframe, falling back to the element's base state. */

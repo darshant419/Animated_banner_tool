@@ -262,7 +262,10 @@ export const ISIScroll = React.forwardRef<Konva.Group, ISIScrollProps>(function 
 
 {/* Professional Scrollbar */}
             {(() => {
-                if (maxScroll > 0) {
+                // When the HTML tray sits on top (hideText), it draws the live,
+                // synced scrollbar. Drawing this static one too would show a
+                // second thumb parked at the top through the translucent tray.
+                if (!hideText && maxScroll > 0) {
                     const sbWidth = Math.max(2, isiScrollbarWidth || 8);
                     const pad = Math.max(0, isiScrollbarPadding || 0);
                     const pct = Math.min(100, Math.max(0, isiScrollbarHeight || 66)) / 100;

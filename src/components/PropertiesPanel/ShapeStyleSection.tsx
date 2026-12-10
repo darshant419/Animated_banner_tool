@@ -9,54 +9,32 @@ import {
     type FillType,
     type LineStyle,
 } from '../../utils/shapeFill';
+import { DEFAULT_IMAGE_SHADOW } from '../../utils/imageEffects';
+import { ShadowControls } from './ShadowControls';
+import { ColorField, Grid, NumberField, Section, Segmented, SliderField } from './ui';
 
 interface ShapeStyleSectionProps {
     element: DesignElement;
     onChange: (patch: Partial<DesignElement>) => void;
 }
 
-const inputClass =
-    'w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100';
-
-const segClass = (active: boolean) =>
-    `flex-1 py-1.5 rounded-md text-xs font-medium transition ${active ? 'bg-red-600 text-white' : 'text-gray-400 hover:text-gray-50 hover:bg-overlay/10'
-    }`;
-
-const ColorField: React.FC<{ label: string; value: string; onChange: (v: string) => void }> = ({ label, value, onChange }) => (
-    <div>
-        <label className="text-xs text-gray-400 mb-1 block">{label}</label>
-        <div className="flex items-center gap-2">
-            <input
-                type="color"
-                value={value}
-                onChange={(e) => onChange(e.target.value)}
-                className="w-8 h-8 rounded cursor-pointer border border-ui-600 bg-transparent"
-            />
-            <span className="text-xs text-gray-400 font-mono uppercase">{value}</span>
-        </div>
-    </div>
-);
-
-const OpacityField: React.FC<{ value: number; onChange: (v: number) => void }> = ({ value, onChange }) => (
-    <div>
-        <div className="flex justify-between mb-1">
-            <label className="text-xs text-gray-400 block">Opacity</label>
-            <span className="text-xs text-gray-400">{value}%</span>
-        </div>
-        <input
-            type="range"
-            min="0"
-            max="100"
-            value={value}
-            onChange={(e) => onChange(Number(e.target.value))}
-            className="w-full h-1.5 bg-ui-650 rounded-lg appearance-none cursor-pointer accent-red-500"
-        />
-    </div>
-);
-
-/** Fill (solid / linear / radial gradient) + border controls for rect & circle, and stroke controls for lines. */
+/**
+ * Look of the drawn elements: fill (solid / linear / radial gradient), border
+ * and shadow for rectangles and circles, stroke for lines, colour for vector
+ * shapes (arrows, decorative lines).
+ */
 export const ShapeStyleSection: React.FC<ShapeStyleSectionProps> = ({ element, onChange }) => {
     if (element.type === 'line') return <LineControls element={element} onChange={onChange} />;
+    if (element.type === 'shape') {
+        return (
+            <Section id="shape-fill" title="Fill">
+                <div data-shape-style className="space-y-3">
+                    <ColorField label="Color" value={element.fill || '#000000'} onChange={(v) => onChange({ fill: v })} />
+                    <SliderField label="Opacity" value={element.opacity ?? 100} min={0} max={100} unit="%" onChange={(v) => onChange({ opacity: v })} />
+                </div>
+            </Section>
+        );
+    }
     if (element.type !== 'rect' && element.type !== 'circle') return null;
 
     const fillType: FillType = element.fillType || 'solid';
@@ -75,93 +53,78 @@ export const ShapeStyleSection: React.FC<ShapeStyleSectionProps> = ({ element, o
     };
 
     return (
-        <div className="space-y-4 border-t border-ui-700 pt-4">
-            <label className="text-xs font-medium text-gray-400 uppercase">Fill</label>
-            <div className="space-y-3">
-                <div className="flex gap-1 p-1 rounded-lg bg-ui-800 border border-ui-600">
-                    <button type="button" className={segClass(fillType === 'solid')} onClick={() => setFillType('solid')}>Solid</button>
-                    <button type="button" className={segClass(fillType === 'linear')} onClick={() => setFillType('linear')}>Linear</button>
-                    <button type="button" className={segClass(fillType === 'radial')} onClick={() => setFillType('radial')}>Radial</button>
-                </div>
-
-                {/* Live swatch of the current fill */}
-                <div
-                    className="h-8 rounded-md border border-ui-600"
-                    style={{ background: getCssBackground(element) }}
-                    aria-hidden="true"
+        <>
+            <Section
+                id="shape-fill"
+                title="Fill"
+                action={<span className="block w-5 h-5 rounded-md border border-overlay/15" style={{ background: getCssBackground(element) }} aria-hidden="true" />}
+            >
+                <Segmented<FillType>
+                    ariaLabel="Fill type"
+                    value={fillType}
+                    onChange={setFillType}
+                    options={[
+                        { value: 'solid', label: 'Solid' },
+                        { value: 'linear', label: 'Linear' },
+                        { value: 'radial', label: 'Radial' },
+                    ]}
                 />
-
                 {fillType === 'solid' ? (
                     <ColorField label="Color" value={element.fill || '#d1d5db'} onChange={(v) => onChange({ fill: v })} />
                 ) : (
                     <>
-                        <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
+                        <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-1.5">
                             <ColorField label={fillType === 'radial' ? 'Center' : 'Start'} value={start} onChange={(v) => onChange({ gradientStart: v })} />
                             <button
                                 type="button"
                                 onClick={() => onChange({ gradientStart: end, gradientEnd: start })}
-                                className="mb-1 p-1.5 rounded text-gray-400 hover:text-gray-50 hover:bg-overlay/10 transition"
+                                className="h-8 w-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-gray-50 hover:bg-overlay/[0.07] transition"
                                 title="Swap colors"
                                 aria-label="Swap gradient colors"
                             >
-                                <ArrowLeftRight size={14} />
+                                <ArrowLeftRight size={13} />
                             </button>
                             <ColorField label={fillType === 'radial' ? 'Edge' : 'End'} value={end} onChange={(v) => onChange({ gradientEnd: v })} />
                         </div>
                         {fillType === 'linear' && (
-                            <div>
-                                <div className="flex justify-between mb-1">
-                                    <label className="text-xs text-gray-400 block">Angle</label>
-                                    <span className="text-xs text-gray-400">{angle}°</span>
-                                </div>
-                                <input
-                                    type="range"
-                                    min="0"
-                                    max="360"
-                                    step="1"
-                                    value={angle}
-                                    onChange={(e) => onChange({ gradientAngle: Number(e.target.value) })}
-                                    className="w-full h-1.5 bg-ui-650 rounded-lg appearance-none cursor-pointer accent-red-500"
-                                />
-                            </div>
+                            <SliderField label="Angle" value={angle} min={0} max={360} unit="°" onChange={(v) => onChange({ gradientAngle: v })} />
                         )}
                     </>
                 )}
+                <SliderField label="Opacity" value={element.opacity ?? 100} min={0} max={100} unit="%" onChange={(v) => onChange({ opacity: v })} />
+            </Section>
 
-                <OpacityField value={element.opacity ?? 100} onChange={(v) => onChange({ opacity: v })} />
-
-                <div className="grid grid-cols-2 gap-3">
-                    <ColorField label="Border Color" value={element.stroke || '#000000'} onChange={(v) => onChange({ stroke: v })} />
-                    <div>
-                        <label className="text-xs text-gray-400 mb-1 block">Border Width</label>
-                        <input
-                            type="number"
-                            min="0"
-                            value={element.strokeWidth || 0}
-                            onChange={(e) => {
-                                const width = Math.max(0, Number(e.target.value));
-                                // A width with no colour yet would be invisible: default it to black.
-                                onChange(width > 0 && !element.stroke ? { strokeWidth: width, stroke: '#000000' } : { strokeWidth: width });
-                            }}
-                            className={inputClass}
-                        />
-                    </div>
-                </div>
-
+            <Section id="shape-border" title="Border & corners" defaultOpen={Boolean(element.strokeWidth || element.cornerRadius)}>
+                <Grid>
+                    <ColorField label="Color" aria-label="Border color" value={element.stroke || '#000000'} onChange={(v) => onChange({ stroke: v })} />
+                    <NumberField
+                        label="Width"
+                        aria-label="Border width"
+                        min={0}
+                        suffix="px"
+                        value={element.strokeWidth || 0}
+                        onChange={(v) => {
+                            const width = Math.max(0, v ?? 0);
+                            // A width with no colour yet would be invisible: default it to black.
+                            onChange(width > 0 && !element.stroke ? { strokeWidth: width, stroke: '#000000' } : { strokeWidth: width });
+                        }}
+                    />
+                </Grid>
                 {element.type === 'rect' && (
-                    <div>
-                        <label className="text-xs text-gray-400 mb-1 block">Corner Radius</label>
-                        <input
-                            type="number"
-                            min="0"
-                            value={element.cornerRadius || 0}
-                            onChange={(e) => onChange({ cornerRadius: Math.max(0, Number(e.target.value)) })}
-                            className={inputClass}
-                        />
-                    </div>
+                    <NumberField
+                        label="Corner radius"
+                        min={0}
+                        suffix="px"
+                        value={element.cornerRadius || 0}
+                        onChange={(v) => onChange({ cornerRadius: Math.max(0, v ?? 0) })}
+                    />
                 )}
-            </div>
-        </div>
+            </Section>
+
+            <Section id="shape-shadow" title="Shadow" defaultOpen={Boolean(element.shadowColor)}>
+                <ShadowControls element={element} onChange={onChange} switchLabel="Shape shadow" defaults={DEFAULT_IMAGE_SHADOW} />
+            </Section>
+        </>
     );
 };
 
@@ -177,38 +140,29 @@ const LineControls: React.FC<ShapeStyleSectionProps> = ({ element, onChange }) =
     };
 
     return (
-        <div className="space-y-4 border-t border-ui-700 pt-4">
-            <label className="text-xs font-medium text-gray-400 uppercase">Line</label>
-            <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                    <ColorField label="Color" value={element.stroke || '#000000'} onChange={(v) => onChange({ stroke: v })} />
-                    <div>
-                        <label className="text-xs text-gray-400 mb-1 block">Thickness</label>
-                        <input type="number" min="1" value={thickness} onChange={(e) => setThickness(Number(e.target.value))} className={inputClass} />
-                    </div>
-                </div>
-                <div>
-                    <label className="text-xs text-gray-400 mb-1 block">Style</label>
-                    <div className="flex gap-1 p-1 rounded-lg bg-ui-800 border border-ui-600">
-                        {(['solid', 'dashed', 'dotted'] as LineStyle[]).map((s) => (
-                            <button key={s} type="button" className={segClass(style === s)} onClick={() => onChange({ lineStyle: s })}>
-                                {s.charAt(0).toUpperCase() + s.slice(1)}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-                <div>
-                    <label className="text-xs text-gray-400 mb-1 block">Length</label>
-                    <input
-                        type="number"
-                        min="1"
-                        value={Math.round(element.width || 200)}
-                        onChange={(e) => onChange({ width: Math.max(1, Number(e.target.value)) })}
-                        className={inputClass}
-                    />
-                </div>
-                <OpacityField value={element.opacity ?? 100} onChange={(v) => onChange({ opacity: v })} />
-            </div>
-        </div>
+        <Section id="line-style" title="Line">
+            <Segmented<LineStyle>
+                ariaLabel="Line style"
+                value={style}
+                onChange={(s) => onChange({ lineStyle: s })}
+                options={[
+                    { value: 'solid', label: 'Solid' },
+                    { value: 'dashed', label: 'Dashed' },
+                    { value: 'dotted', label: 'Dotted' },
+                ]}
+            />
+            <ColorField label="Color" value={element.stroke || '#000000'} onChange={(v) => onChange({ stroke: v })} />
+            <Grid>
+                <NumberField label="Thickness" min={1} suffix="px" value={thickness} onChange={(v) => v !== undefined && setThickness(v)} />
+                <NumberField
+                    label="Length"
+                    min={1}
+                    suffix="px"
+                    value={Math.round(element.width || 200)}
+                    onChange={(v) => v !== undefined && onChange({ width: Math.max(1, v) })}
+                />
+            </Grid>
+            <SliderField label="Opacity" value={element.opacity ?? 100} min={0} max={100} unit="%" onChange={(v) => onChange({ opacity: v })} />
+        </Section>
     );
 };

@@ -160,6 +160,27 @@ export const moveLayerRow = (
     return normalizeGroupOrder(next);
 };
 
+/*
+ * The timeline lists layers like the Layers panel and design tools do: the
+ * front-most layer at the top, the background at the bottom, so a newly added
+ * layer appears at the top. The elements array stays in z-order (back first).
+ */
+
+/** Timeline rows, front-most layer first (members of a group too). */
+export const buildFrontFirstRows = (elements: DesignElement[], collapsed: ReadonlySet<string>): LayerRow[] =>
+    buildLayerRows([...elements].reverse(), collapsed);
+
+/** moveLayerRow for rows from buildFrontFirstRows; returns the elements in z-order. */
+export const moveFrontFirstRow = (
+    elements: DesignElement[],
+    rows: LayerRow[],
+    from: number,
+    slot: number,
+): DesignElement[] | null => {
+    const next = moveLayerRow([...elements].reverse(), rows, from, slot);
+    return next ? normalizeGroupOrder(next.reverse()) : null;
+};
+
 /**
  * Moves one element one step in z-order ('up' = towards the front). Inside a
  * group it stays inside; outside one it jumps over a whole group block.

@@ -1,6 +1,7 @@
 import React from 'react';
 import { RotateCw, RotateCcw } from 'lucide-react';
 import type { ElementSpin } from '../../store/designStore';
+import { Grid, Hint, NumberField, Section, Segmented, Switch } from './ui';
 
 interface SpinControlsProps {
     spin?: ElementSpin;
@@ -9,19 +10,7 @@ interface SpinControlsProps {
     onChange: (next: ElementSpin | undefined) => void;
 }
 
-const ACCENT = '#f59e0b';
-
 const DEFAULT_SPIN: ElementSpin = { turnDuration: 3, direction: 'cw', start: 0 };
-
-const inputClass =
-    'w-full border border-ui-600 rounded px-2 py-1.5 text-xs focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100';
-
-/** Parses a number field; empty or invalid returns undefined. */
-const readNumber = (raw: string): number | undefined => {
-    if (raw.trim() === '') return undefined;
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : undefined;
-};
 
 /**
  * "Spin on top": a continuous spin that keeps turning the layer while its
@@ -33,125 +22,75 @@ export const SpinControls: React.FC<SpinControlsProps> = ({ spin, totalDuration,
     const value = spin ?? DEFAULT_SPIN;
     const set = (patch: Partial<ElementSpin>) => onChange({ ...value, ...patch });
 
-    const chip = (active: boolean): React.CSSProperties => ({
-        background: active ? `${ACCENT}22` : 'rgb(var(--ui-800))',
-        border: `1px solid ${active ? ACCENT + '70' : 'rgb(var(--ui-600))'}`,
-        color: active ? ACCENT : 'rgb(var(--ui-250))',
-    });
-
     return (
-        <div className="space-y-3 border-t border-ui-700 pt-4" data-spin-controls>
-            <div className="flex items-center justify-between">
-                <label
-                    htmlFor="spin-on-top"
-                    className="text-xs font-semibold text-gray-300 uppercase tracking-wider"
-                    title="Keeps turning the layer while its other animations play"
-                >
-                    Spin on top
-                </label>
-                <input
-                    id="spin-on-top"
-                    type="checkbox"
-                    checked={on}
-                    onChange={(e) => onChange(e.target.checked ? { ...DEFAULT_SPIN } : undefined)}
-                    className="w-4 h-4 accent-amber-500 cursor-pointer"
-                />
-            </div>
-
-            {!on ? (
-                <p className="text-[10px] text-gray-500">
-                    Spins the layer continuously while its entrance, keyframes and exit play.
-                </p>
-            ) : (
-                <>
-                    <div className="flex items-center gap-1">
-                        <button
-                            type="button"
-                            onClick={() => set({ direction: 'cw' })}
-                            className="flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition"
-                            style={chip(value.direction !== 'ccw')}
-                            data-spin-direction="cw"
-                        >
-                            <RotateCw size={12} /> Clockwise
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => set({ direction: 'ccw' })}
-                            className="flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition"
-                            style={chip(value.direction === 'ccw')}
-                            data-spin-direction="ccw"
-                        >
-                            <RotateCcw size={12} /> Anti-clockwise
-                        </button>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                        <div>
-                            <label className="text-[10px] text-gray-400 mb-1 block" title="Seconds for one full turn (lower = faster)">
-                                Sec per turn
-                            </label>
-                            <input
-                                type="number"
+        <Section
+            id="spin"
+            title="Spin on top"
+            action={<Switch id="spin-on-top" checked={on} label="Spin on top" onChange={(c) => onChange(c ? { ...DEFAULT_SPIN } : undefined)} />}
+            defaultOpen={on}
+        >
+            <div data-spin-controls className="space-y-3">
+                {!on ? (
+                    <Hint>Spins the layer continuously while its entrance, keyframes and exit play.</Hint>
+                ) : (
+                    <>
+                        <Segmented<'cw' | 'ccw'>
+                            ariaLabel="Spin direction"
+                            value={value.direction === 'ccw' ? 'ccw' : 'cw'}
+                            onChange={(d) => set({ direction: d })}
+                            options={[
+                                { value: 'cw', label: 'Clockwise', icon: <RotateCw size={12} />, data: { 'spin-direction': 'cw' } },
+                                { value: 'ccw', label: 'Anti-clockwise', icon: <RotateCcw size={12} />, data: { 'spin-direction': 'ccw' } },
+                            ]}
+                        />
+                        <Grid>
+                            <NumberField
+                                label="Sec per turn"
+                                title="Seconds for one full turn (lower = faster)"
                                 min={0.1}
                                 step={0.1}
+                                suffix="s"
                                 value={value.turnDuration}
-                                onChange={(e) => {
-                                    const n = readNumber(e.target.value);
-                                    if (n !== undefined && n > 0) set({ turnDuration: n });
-                                }}
-                                className={inputClass}
-                                data-spin-field="turn"
+                                onChange={(n) => { if (n !== undefined && n > 0) set({ turnDuration: n }); }}
+                                data-field="spin-turn"
                             />
-                        </div>
-                        <div>
-                            <label className="text-[10px] text-gray-400 mb-1 block" title="Seconds from the banner start when the spin begins">
-                                Start (s)
-                            </label>
-                            <input
-                                type="number"
+                            <NumberField
+                                label="Start"
+                                title="Seconds from the banner start when the spin begins"
                                 min={0}
                                 step={0.1}
+                                suffix="s"
                                 value={value.start}
-                                onChange={(e) => set({ start: Math.max(0, readNumber(e.target.value) ?? 0) })}
-                                className={inputClass}
-                                data-spin-field="start"
+                                onChange={(n) => set({ start: Math.max(0, n ?? 0) })}
+                                data-field="spin-start"
                             />
-                        </div>
-                        <div>
-                            <label className="text-[10px] text-gray-400 mb-1 block" title="Seconds from the banner start when the spin stops (empty = banner end)">
-                                Stop at (s)
-                            </label>
-                            <input
-                                type="number"
+                            <NumberField
+                                label="Stop at"
+                                title="Seconds from the banner start when the spin stops (empty = banner end)"
                                 min={0}
                                 step={0.1}
-                                value={value.end ?? ''}
+                                suffix="s"
+                                allowEmpty
+                                value={value.end}
                                 placeholder={`${totalDuration} (end)`}
-                                onChange={(e) => set({ end: readNumber(e.target.value) })}
-                                className={inputClass}
-                                data-spin-field="end"
+                                onChange={(n) => set({ end: n })}
+                                data-field="spin-end"
                             />
-                        </div>
-                        <div>
-                            <label className="text-[10px] text-gray-400 mb-1 block" title="Seconds the spin takes to glide to a stop (0 = stops dead)">
-                                Glide to stop (s)
-                            </label>
-                            <input
-                                type="number"
+                            <NumberField
+                                label="Glide to stop"
+                                title="Seconds the spin takes to glide to a stop (0 = stops dead)"
                                 min={0}
                                 step={0.1}
+                                suffix="s"
                                 value={value.stopEase ?? 0}
-                                onChange={(e) => set({ stopEase: Math.max(0, readNumber(e.target.value) ?? 0) })}
-                                className={inputClass}
-                                data-spin-field="stopEase"
+                                onChange={(n) => set({ stopEase: Math.max(0, n ?? 0) })}
+                                data-field="spin-stopEase"
                             />
-                        </div>
-                    </div>
-                    <p className="text-[10px] text-gray-500">
-                        Turns around the Rotation Center while the layer's other animations play.
-                    </p>
-                </>
-            )}
-        </div>
+                        </Grid>
+                        <Hint>Turns around the rotation centre while the layer's other animations play.</Hint>
+                    </>
+                )}
+            </div>
+        </Section>
     );
 };

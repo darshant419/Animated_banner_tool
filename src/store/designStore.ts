@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getElementBaseState, getEntrancePreset, getKeyframeOffset } from '../utils/keyframes';
+import { bakeEntrance, getElementBaseState, getEntrancePreset, getKeyframeOffset, samplePoseAt } from '../utils/keyframes';
 import { getLivePlayhead } from '../utils/livePlayhead';
 import {
     getGroupMemberIds,
@@ -141,6 +141,12 @@ export interface DesignElement {
     richText?: string;
     htmlContent?: string;
     path?: string;
+    /** Shapes: size of the box `path` is drawn in (default 24×24); the path is stretched to the element. */
+    pathBox?: [number, number];
+    /** Shapes: draw `path` as a line this thick (in box units) instead of filling it. */
+    pathStrokeWidth?: number;
+    /** Shapes drawn as a line: round ends and corners instead of square ones. */
+    pathRound?: boolean;
     points?: number[];
     fontSize?: number;
     rotation?: number;
@@ -451,8 +457,12 @@ export interface DesignState {
     updateKeyframe: (elementId: string, keyframeId: string, updates: Partial<AnimationKeyframe>) => void;
     recordCanvasKeyframe: (
         elementId: string,
-        updates: { x?: number; y?: number; scaleX?: number; scaleY?: number; rotation?: number },
+        updates: CanvasKeyframeUpdates,
         targetKeyframeId?: string
+    ) => void;
+    /** Records canvas keyframes for several elements at the playhead, as one undo step. */
+    recordCanvasKeyframes: (
+        entries: Array<{ elementId: string; updates: CanvasKeyframeUpdates; targetKeyframeId?: string }>
     ) => void;
     removeKeyframe: (elementId: string, keyframeId: string) => void;
     selectKeyframe: (selection: SelectedKeyframe | null) => void;
@@ -749,6 +759,144 @@ const withKeyframes = (el: DesignElement, keyframes: AnimationKeyframe[]): Desig
         animationDuration: entrance || hasExit ? el.animationDuration : undefined,
         exitDelay: hasExit ? el.exitDelay : undefined,
         anim: { ...(el.anim || { keyframes: [] }), keyframes },
+    };
+};
+
+/** What a canvas edit (drag, scale, rotate) sets on a keyframe. */
+export type CanvasKeyframeUpdates = { x?: number; y?: number; scaleX?: number; scaleY?: number; rotation?: number };
+
+const CANVAS_CHANNELS = ['x', 'y', 'scaleX', 'scaleY', 'rotation'] as const;
+/** Keyframes closer than this to the playhead are "at" the playhead. */
+const KF_SNAP = 0.04;
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+const setChannels = (kf: AnimationKeyframe, updates: CanvasKeyframeUpdates): AnimationKeyframe => {
+    const next = { ...kf };
+    CANVAS_CHANNELS.forEach((ch) => {
+        if (updates[ch] !== undefined) next[ch] = updates[ch];
+    });
+    return next;
+};
+
+/**
+ * Records a canvas edit (auto-key, or editing a keyframe on the canvas) as a
+ * keyframe of `el` at banner time `playheadTime`, so the element is exactly
+ * where it was dropped / scaled at that moment and animates there:
+ *
+ * - `targetKeyframeId` (a keyframe chosen on the timeline, or the one the
+ *   design view shows) is edited in place.
+ * - Hand-set keyframes play after the entrance preset. An edit made during the
+ *   entrance (or right where it ends) turns the entrance into keyframes first,
+ *   so the edit becomes motion while the entrance plays, instead of silently
+ *   moving the element's resting place. The entrance frames after the playhead
+ *   follow the edit, so the element stays where it was put.
+ * - Otherwise a keyframe at the playhead is updated, or a new one is added
+ *   (with a starting keyframe at 0s holding the previous pose when needed).
+ *   Channels the edit did not touch keep the pose shown at that moment.
+ *
+ * Returns the updated element, the keyframe written and its banner time.
+ */
+export const applyCanvasKeyframe = (
+    el: DesignElement,
+    updates: CanvasKeyframeUpdates,
+    playheadTime: number,
+    targetKeyframeId?: string,
+): { element: DesignElement; keyframeId: string; time: number } => {
+    const syncRest = (item: DesignElement, kfTime: number): DesignElement =>
+        kfTime <= KF_SNAP
+            ? { ...item, x: updates.x !== undefined ? updates.x : item.x, y: updates.y !== undefined ? updates.y : item.y }
+            : item;
+
+    // 1. A specific keyframe.
+    const target = targetKeyframeId ? el.anim?.keyframes.find((k) => k.id === targetKeyframeId) : undefined;
+    if (target) {
+        const keyframes = el.anim!.keyframes.map((k) => (k.id === target.id ? setChannels(k, updates) : k));
+        return {
+            element: syncRest({ ...el, anim: { ...el.anim!, keyframes } }, target.time),
+            keyframeId: target.id,
+            time: target.time + getKeyframeOffset(el),
+        };
+    }
+
+    // 2. Inside the entrance: turn it into keyframes so the edit can animate.
+    let work = el;
+    let bakedIds: string[] = [];
+    const entranceEnd = getKeyframeOffset(el);
+    if (entranceEnd > 0 && playheadTime > KF_SNAP && playheadTime - entranceEnd < KF_SNAP) {
+        ({ element: work, bakedIds } = bakeEntrance(el));
+    }
+    const offset = getKeyframeOffset(work);
+    const time = Math.max(0, round2(playheadTime - offset));
+    const base = getElementBaseState(work);
+    const frames = [...(work.anim?.keyframes || [])].sort((a, b) => a.time - b.time);
+    // The pose on screen at the playhead, before this edit.
+    const before = frames.length > 0 ? samplePoseAt(frames, time, base) : base;
+
+    let keyframes: AnimationKeyframe[];
+    let keyframeId: string;
+    const existing = frames.find((k) => Math.abs(k.time - time) < KF_SNAP);
+    if (existing) {
+        // 3. A keyframe already sits at the playhead.
+        keyframeId = existing.id;
+        keyframes = frames.map((k) => (k.id === existing.id ? setChannels(k, updates) : k));
+    } else {
+        // 4. A new keyframe; a starting one at 0s keeps the previous pose there.
+        keyframes = [...frames];
+        if (time > KF_SNAP && !frames.some((k) => k.time <= KF_SNAP)) {
+            const start = frames.length > 0 ? samplePoseAt(frames, 0, base) : base;
+            keyframes.push({
+                id: `kf-base-${Date.now()}`,
+                time: 0,
+                x: start.x,
+                y: start.y,
+                scaleX: start.scaleX,
+                scaleY: start.scaleY,
+                rotation: start.rotation,
+                opacity: start.opacity,
+                blur: start.blur,
+                easing: 'power1.inOut',
+            });
+        }
+        keyframeId = `kf-${Date.now()}-${Math.floor(Math.random() * 1e4)}`;
+        keyframes.push(setChannels({
+            id: keyframeId,
+            time,
+            x: before.x,
+            y: before.y,
+            scaleX: before.scaleX,
+            scaleY: before.scaleY,
+            rotation: before.rotation,
+            opacity: before.opacity,
+            blur: before.blur,
+            easing: 'power1.inOut',
+        }, updates));
+    }
+
+    // The baked entrance frames after the playhead follow the edit (by the
+    // same offset / factor), so e.g. a fade-in keeps the element where it was
+    // dropped instead of pulling it back to its old resting place.
+    if (bakedIds.length > 0) {
+        const baked = new Set(bakedIds);
+        keyframes = keyframes.map((k) => {
+            if (!baked.has(k.id) || k.id === keyframeId || k.time <= time) return k;
+            const next = { ...k };
+            CANVAS_CHANNELS.forEach((ch) => {
+                const to = updates[ch];
+                const cur = k[ch];
+                if (to === undefined || cur === undefined) return;
+                const from = before[ch];
+                if (ch === 'scaleX' || ch === 'scaleY') next[ch] = from ? round2((cur * to) / from) : to;
+                else next[ch] = round2(cur + (to - from));
+            });
+            return next;
+        });
+    }
+
+    keyframes.sort((a, b) => a.time - b.time);
+    return {
+        element: syncRest(withKeyframes(work, keyframes), time),
+        keyframeId,
+        time: time + offset,
     };
 };
 
@@ -1116,143 +1264,33 @@ export const useDesignStore = create<DesignState>((set, get) => ({
         set((state) => {
             const el = state.elements.find((e) => e.id === elementId);
             if (!el) return state;
-
-            const base = getElementBaseState(el);
-            // Keyframe times count from the end of the entrance preset, so the
-            // keyframe lands exactly where the playhead is on the timeline.
-            const offset = getKeyframeOffset(el);
-            const playheadTime = Math.max(0, Math.round((state.playheadTime - offset) * 100) / 100);
-            const anim = el.anim || { keyframes: [] };
-            let keyframes = [...anim.keyframes];
-
-            // 1. If targetKeyframeId is specified, update that specific keyframe
-            if (targetKeyframeId && keyframes.some((k) => k.id === targetKeyframeId)) {
-                keyframes = keyframes.map((k) =>
-                    k.id === targetKeyframeId
-                        ? {
-                              ...k,
-                              x: updates.x !== undefined ? updates.x : k.x,
-                              y: updates.y !== undefined ? updates.y : k.y,
-                              scaleX: updates.scaleX !== undefined ? updates.scaleX : k.scaleX,
-                              scaleY: updates.scaleY !== undefined ? updates.scaleY : k.scaleY,
-                              rotation: updates.rotation !== undefined ? updates.rotation : k.rotation,
-                          }
-                        : k
-                );
-                const updatedElements = state.elements.map((item) =>
-                    item.id === elementId
-                        ? {
-                              ...item,
-                              // If editing keyframe at 0s, keep element base position in sync
-                              x: playheadTime <= 0.04 && updates.x !== undefined ? updates.x : item.x,
-                              y: playheadTime <= 0.04 && updates.y !== undefined ? updates.y : item.y,
-                              anim: { ...anim, keyframes },
-                          }
-                        : item
-                );
-                return {
-                    ...saveHistory(state),
-                    ...withActiveElements(state, updatedElements),
-                };
-            }
-
-            // 2. Check if a keyframe already exists near current playheadTime (within 0.04s)
-            const existingIdx = keyframes.findIndex((k) => Math.abs(k.time - playheadTime) < 0.04);
-            if (existingIdx >= 0) {
-                const targetId = keyframes[existingIdx].id;
-                keyframes = keyframes.map((k, idx) =>
-                    idx === existingIdx
-                        ? {
-                              ...k,
-                              x: updates.x !== undefined ? updates.x : k.x,
-                              y: updates.y !== undefined ? updates.y : k.y,
-                              scaleX: updates.scaleX !== undefined ? updates.scaleX : k.scaleX,
-                              scaleY: updates.scaleY !== undefined ? updates.scaleY : k.scaleY,
-                              rotation: updates.rotation !== undefined ? updates.rotation : k.rotation,
-                          }
-                        : k
-                );
-                const updatedElements = state.elements.map((item) =>
-                    item.id === elementId
-                        ? {
-                              ...item,
-                              x: playheadTime <= 0.04 && updates.x !== undefined ? updates.x : item.x,
-                              y: playheadTime <= 0.04 && updates.y !== undefined ? updates.y : item.y,
-                              anim: { ...anim, keyframes },
-                          }
-                        : item
-                );
-                return {
-                    ...saveHistory(state),
-                    selectedKeyframe: { elementId, keyframeId: targetId },
-                    ...withActiveElements(state, updatedElements),
-                };
-            }
-
-            // 3. No existing keyframe at playheadTime:
-            // If the element has no keyframe at/near t=0, create an initial baseline keyframe at t=0
-            const hasStartFrame = keyframes.some((k) => k.time <= 0.04);
-            const atStart = playheadTime <= 0.04;
-            const newFrames: AnimationKeyframe[] = [];
-
-            // Recording at the start IS the opening keyframe: no separate baseline.
-            if (!hasStartFrame && !atStart) {
-                newFrames.push({
-                    id: `kf-base-${Date.now()}`,
-                    time: 0,
-                    x: base.x,
-                    y: base.y,
-                    scaleX: base.scaleX,
-                    scaleY: base.scaleY,
-                    rotation: base.rotation,
-                    opacity: base.opacity,
-                    blur: base.blur,
-                    easing: 'power1.inOut',
-                });
-            }
-
-            // Channels this gesture did not touch carry on from the preceding
-            // keyframes, so e.g. nudging the position keeps an earlier scale.
-            const carried = { ...base };
-            keyframes.filter((k) => k.time < playheadTime).forEach((k) => {
-                carried.x = k.x ?? carried.x;
-                carried.y = k.y ?? carried.y;
-                carried.scaleX = k.scaleX ?? carried.scaleX;
-                carried.scaleY = k.scaleY ?? carried.scaleY;
-                carried.rotation = k.rotation ?? carried.rotation;
-                carried.opacity = k.opacity ?? carried.opacity;
-                carried.blur = k.blur ?? carried.blur;
-            });
-
-            const newKfId = `kf-${Date.now()}`;
-            newFrames.push({
-                id: newKfId,
-                time: playheadTime,
-                x: updates.x !== undefined ? updates.x : carried.x,
-                y: updates.y !== undefined ? updates.y : carried.y,
-                scaleX: updates.scaleX !== undefined ? updates.scaleX : carried.scaleX,
-                scaleY: updates.scaleY !== undefined ? updates.scaleY : carried.scaleY,
-                rotation: updates.rotation !== undefined ? updates.rotation : carried.rotation,
-                opacity: carried.opacity,
-                blur: carried.blur,
-                easing: 'power1.inOut',
-            });
-
-            const updatedKeyframes = [...keyframes, ...newFrames].sort((a, b) => a.time - b.time);
-
-            const updatedElements = state.elements.map((item) => {
-                if (item.id !== elementId) return item;
-                const next = withKeyframes(item, updatedKeyframes);
-                // The opening keyframe is the element's resting position.
-                return atStart
-                    ? { ...next, x: updates.x !== undefined ? updates.x : item.x, y: updates.y !== undefined ? updates.y : item.y }
-                    : next;
-            });
-
+            const result = applyCanvasKeyframe(el, updates, state.playheadTime, targetKeyframeId);
+            const updatedElements = state.elements.map((item) => (item.id === elementId ? result.element : item));
             return {
                 ...saveHistory(state),
-                selectedKeyframe: { elementId, keyframeId: newKfId },
-                totalDuration: extendForNewKeyframe(state.totalDuration, playheadTime + offset),
+                selectedKeyframe: { elementId, keyframeId: result.keyframeId },
+                totalDuration: extendForNewKeyframe(state.totalDuration, result.time),
+                ...withActiveElements(state, updatedElements),
+            };
+        }),
+
+    recordCanvasKeyframes: (entries) =>
+        set((state) => {
+            const byId = new Map(entries.map((e) => [e.elementId, e]));
+            let latest = 0;
+            let changed = false;
+            const updatedElements = state.elements.map((item) => {
+                const entry = byId.get(item.id);
+                if (!entry) return item;
+                changed = true;
+                const result = applyCanvasKeyframe(item, entry.updates, state.playheadTime, entry.targetKeyframeId);
+                latest = Math.max(latest, result.time);
+                return result.element;
+            });
+            if (!changed) return state;
+            return {
+                ...saveHistory(state),
+                totalDuration: extendForNewKeyframe(state.totalDuration, latest),
                 ...withActiveElements(state, updatedElements),
             };
         }),

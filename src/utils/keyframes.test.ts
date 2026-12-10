@@ -8,6 +8,8 @@ import {
     elementEndTime,
     suggestedDuration,
     getElementTransformOffset,
+    getElementPoseAt,
+    samplePoseAt,
 } from './keyframes';
 import type { DesignElement } from '../store/designStore';
 
@@ -386,4 +388,39 @@ describe('endBehavior', () => {
     });
 });
 
+});
+
+describe('samplePoseAt / getElementPoseAt', () => {
+    const base = { x: 0, y: 0, opacity: 100, rotation: 0, scaleX: 1, scaleY: 1, blur: 0, transformOrigin: '50% 50%' };
+
+    it('holds the first frame before it, interpolates between frames and holds the last one', () => {
+        const frames = [
+            { id: 'a', time: 1, x: 0, easing: 'none' },
+            { id: 'b', time: 3, x: 100, easing: 'none' },
+        ];
+        expect(samplePoseAt(frames, 0, base).x).toBe(0);
+        expect(samplePoseAt(frames, 2, base).x).toBeCloseTo(50);
+        expect(samplePoseAt(frames, 5, base).x).toBe(100);
+    });
+
+    it('holds channels a frame leaves unset', () => {
+        const frames = [
+            { id: 'a', time: 0, x: 0, opacity: 0, easing: 'none' },
+            { id: 'b', time: 1, opacity: 100, easing: 'none' },
+            { id: 'c', time: 2, x: 100, easing: 'none' },
+        ];
+        // x only starts moving at 1s (the previous frame), like the GSAP timeline.
+        expect(samplePoseAt(frames, 1, base).x).toBe(0);
+        expect(samplePoseAt(frames, 1.5, base).x).toBeCloseTo(50);
+        expect(samplePoseAt(frames, 0.5, base).opacity).toBeCloseTo(50);
+    });
+
+    it('reads the pose on screen mid-entrance', () => {
+        const el = { id: 'e', type: 'rect', x: 50, y: 20, width: 10, height: 10, enterAnimation: 'fadeIn', animation: 'fadeIn', animationDuration: 1 } as DesignElement;
+        const mid = getElementPoseAt(el, 0.5);
+        expect(mid.x).toBe(50);
+        expect(mid.opacity).toBeGreaterThan(0);
+        expect(mid.opacity).toBeLessThan(100);
+        expect(getElementPoseAt(el, 2).opacity).toBe(100);
+    });
 });

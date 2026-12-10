@@ -1,5 +1,6 @@
 import React from 'react';
-import { Stage, Layer, Rect, Circle, Line, Text, Image as KonvaImage, Path } from 'react-konva';
+import { Stage, Layer, Rect, Circle, Line, Text, Image as KonvaImage } from 'react-konva';
+import { ShapePath } from '../Canvas/ShapePath';
 import { useDesignStore, reflowElements, type DesignElement } from '../../store/designStore';
 import { ISIScroll } from '../Canvas/ISIScroll';
 import { getKonvaFillProps, getLineDash } from '../../utils/shapeFill';
@@ -120,13 +121,7 @@ const VariationThumbnail = ({
  />
  );
  if (el.type === 'shape') return (
- <Path
- key={props.id}
- {...props}
- data={el.path || ''}
- scaleX={(el.width || 50) / 24}
- scaleY={(el.height || 50) / 24}
- />
+ <ShapePath key={props.id} {...props} el={el} />
  );
  return null;
  })}

@@ -1,5 +1,5 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
-import { getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, type Firestore, type FirestoreSettings } from 'firebase/firestore';
 import { getStorage, type FirebaseStorage } from 'firebase/storage';
 
 const cleanEnv = (val?: string) => {
@@ -30,15 +30,27 @@ let db: Firestore | null = null;
 let storage: FirebaseStorage | null = null;
 
 /**
- * Firestore's default streaming transport uses fetch(); every time a listener
- * is torn down (panel unmount, idle tab, React StrictMode double-mount in dev)
- * it aborts that fetch and logs "Fetch request failed: AbortError" from
- * webchannel_blob_es2018.js. It's harmless but noisy. Long-polling uses XHR
- * instead, which closes quietly and also works better behind proxies/VPNs.
+ * Firestore's browser build turns on `useFetchStreams` by default, so its
+ * WebChannel transport (even in long-polling mode) runs on fetch(). Each time a
+ * listen stream is closed (a listener unsubscribing on page change, an idle
+ * tab, the preview window closing, React StrictMode double-mounting in dev) it
+ * aborts that fetch and logs "Error processing response text: AbortError:
+ * signal is aborted without reason" / "Fetch request failed: AbortError" from
+ * webchannel_blob_es2018.js. Harmless, but noisy and alarming.
+ *
+ * Long-polling over real XHR closes quietly and also works better behind
+ * proxies / VPNs, so force long-polling AND switch fetch streams off.
+ * `useFetchStreams` is an internal setting the SDK still honours (it is merged
+ * over its default `true`), hence the widened type.
  */
+const FIRESTORE_SETTINGS: FirestoreSettings & { useFetchStreams?: boolean } = {
+    experimentalForceLongPolling: true,
+    useFetchStreams: false,
+};
+
 const createFirestore = (firebaseApp: FirebaseApp): Firestore => {
     try {
-        return initializeFirestore(firebaseApp, { experimentalForceLongPolling: true });
+        return initializeFirestore(firebaseApp, FIRESTORE_SETTINGS);
     } catch {
         // Already initialized (e.g. after a Vite hot reload) — reuse it.
         return getFirestore(firebaseApp);
