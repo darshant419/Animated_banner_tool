@@ -6,6 +6,7 @@ import {
     getImageBlur,
     getImageFilterCss,
     getOriginalRatioHeight,
+    getTextShadowCss,
     isAspectRatioLocked,
     resizeElementBox,
 } from './imageEffects';
@@ -116,5 +117,26 @@ describe('exported image effects', () => {
             image({ shadowColor: '#000000', shadowBlur: 10, enterAnimation: 'fade-in' }),
         ]);
         expect(pkg.css).not.toMatch(/filter: blur\(10px\)/);
+    });
+});
+
+describe('text shadow', () => {
+    it('builds a CSS text-shadow matching the canvas shadow', () => {
+        expect(getTextShadowCss({ shadowColor: '#000000', shadowBlur: 4, shadowOffsetX: 2, shadowOffsetY: 3, shadowOpacity: 0.5 }))
+            .toBe('2px 3px 4px rgba(0, 0, 0, 0.5)');
+        expect(getTextShadowCss({})).toBe('');
+        expect(getTextShadowCss({ shadowColor: '#000000', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0 })).toBe('');
+    });
+
+    it('exports the text shadow on the text layer', async () => {
+        const pkg = await buildBannerPackage({
+            canvasWidth: 300,
+            canvasHeight: 250,
+            canvasBackground: '#ffffff',
+            totalDuration: 5,
+            loop: false,
+            elements: [{ id: 't', type: 'text', x: 0, y: 0, width: 100, height: 40, text: 'Hi', fill: '#111111', shadowColor: '#ff0000', shadowBlur: 6, shadowOffsetX: 1, shadowOffsetY: 2, shadowOpacity: 1 } as DesignElement],
+        } as Parameters<typeof buildBannerPackage>[0]);
+        expect(pkg.css).toContain('text-shadow: 1px 2px 6px rgba(255, 0, 0, 1)');
     });
 });

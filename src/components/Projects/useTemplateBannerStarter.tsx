@@ -32,6 +32,7 @@ export const useTemplateBannerStarter = () => {
                 const store = useDesignStore.getState();
                 store.reset();
                 store.loadTemplate(template.elements, template.width, template.height, template.totalDuration);
+                if (template.loop === false) useDesignStore.getState().setLoop(false);
                 useDesignStore.getState().clearHistory();
             },
         });
@@ -54,9 +55,9 @@ export const useTemplateBannerStarter = () => {
             defaultName={pending.templateName}
             subtitle={`From template: ${pending.templateName}`}
             onClose={() => setPending(null)}
-            onCreate={async (name) => {
+            onCreate={async (name, folder) => {
                 pending.prepare();
-                const id = await createBannerProject(pending.mode, name);
+                const id = await createBannerProject(pending.mode, name, folder);
                 navigate(`/builder/${id}`);
             }}
         />

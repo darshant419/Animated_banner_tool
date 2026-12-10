@@ -16,10 +16,10 @@ interface ShapeStyleSectionProps {
 }
 
 const inputClass =
-    'w-full border border-[#2a2a35] rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-[#1a1a21] text-gray-100';
+    'w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100';
 
 const segClass = (active: boolean) =>
-    `flex-1 py-1.5 rounded-md text-xs font-medium transition ${active ? 'bg-red-600 text-white' : 'text-gray-400 hover:text-white hover:bg-white/10'
+    `flex-1 py-1.5 rounded-md text-xs font-medium transition ${active ? 'bg-red-600 text-white' : 'text-gray-400 hover:text-gray-50 hover:bg-overlay/10'
     }`;
 
 const ColorField: React.FC<{ label: string; value: string; onChange: (v: string) => void }> = ({ label, value, onChange }) => (
@@ -30,7 +30,7 @@ const ColorField: React.FC<{ label: string; value: string; onChange: (v: string)
                 type="color"
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
-                className="w-8 h-8 rounded cursor-pointer border border-[#2a2a35] bg-transparent"
+                className="w-8 h-8 rounded cursor-pointer border border-ui-600 bg-transparent"
             />
             <span className="text-xs text-gray-400 font-mono uppercase">{value}</span>
         </div>
@@ -49,7 +49,7 @@ const OpacityField: React.FC<{ value: number; onChange: (v: number) => void }> =
             max="100"
             value={value}
             onChange={(e) => onChange(Number(e.target.value))}
-            className="w-full h-1.5 bg-[#26262f] rounded-lg appearance-none cursor-pointer accent-red-500"
+            className="w-full h-1.5 bg-ui-650 rounded-lg appearance-none cursor-pointer accent-red-500"
         />
     </div>
 );
@@ -75,10 +75,10 @@ export const ShapeStyleSection: React.FC<ShapeStyleSectionProps> = ({ element, o
     };
 
     return (
-        <div className="space-y-4 border-t border-[#232330] pt-4">
+        <div className="space-y-4 border-t border-ui-700 pt-4">
             <label className="text-xs font-medium text-gray-400 uppercase">Fill</label>
             <div className="space-y-3">
-                <div className="flex gap-1 p-1 rounded-lg bg-[#1a1a21] border border-[#2a2a35]">
+                <div className="flex gap-1 p-1 rounded-lg bg-ui-800 border border-ui-600">
                     <button type="button" className={segClass(fillType === 'solid')} onClick={() => setFillType('solid')}>Solid</button>
                     <button type="button" className={segClass(fillType === 'linear')} onClick={() => setFillType('linear')}>Linear</button>
                     <button type="button" className={segClass(fillType === 'radial')} onClick={() => setFillType('radial')}>Radial</button>
@@ -86,7 +86,7 @@ export const ShapeStyleSection: React.FC<ShapeStyleSectionProps> = ({ element, o
 
                 {/* Live swatch of the current fill */}
                 <div
-                    className="h-8 rounded-md border border-[#2a2a35]"
+                    className="h-8 rounded-md border border-ui-600"
                     style={{ background: getCssBackground(element) }}
                     aria-hidden="true"
                 />
@@ -100,7 +100,7 @@ export const ShapeStyleSection: React.FC<ShapeStyleSectionProps> = ({ element, o
                             <button
                                 type="button"
                                 onClick={() => onChange({ gradientStart: end, gradientEnd: start })}
-                                className="mb-1 p-1.5 rounded text-gray-400 hover:text-white hover:bg-white/10 transition"
+                                className="mb-1 p-1.5 rounded text-gray-400 hover:text-gray-50 hover:bg-overlay/10 transition"
                                 title="Swap colors"
                                 aria-label="Swap gradient colors"
                             >
@@ -121,7 +121,7 @@ export const ShapeStyleSection: React.FC<ShapeStyleSectionProps> = ({ element, o
                                     step="1"
                                     value={angle}
                                     onChange={(e) => onChange({ gradientAngle: Number(e.target.value) })}
-                                    className="w-full h-1.5 bg-[#26262f] rounded-lg appearance-none cursor-pointer accent-red-500"
+                                    className="w-full h-1.5 bg-ui-650 rounded-lg appearance-none cursor-pointer accent-red-500"
                                 />
                             </div>
                         )}
@@ -177,7 +177,7 @@ const LineControls: React.FC<ShapeStyleSectionProps> = ({ element, onChange }) =
     };
 
     return (
-        <div className="space-y-4 border-t border-[#232330] pt-4">
+        <div className="space-y-4 border-t border-ui-700 pt-4">
             <label className="text-xs font-medium text-gray-400 uppercase">Line</label>
             <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
@@ -189,7 +189,7 @@ const LineControls: React.FC<ShapeStyleSectionProps> = ({ element, onChange }) =
                 </div>
                 <div>
                     <label className="text-xs text-gray-400 mb-1 block">Style</label>
-                    <div className="flex gap-1 p-1 rounded-lg bg-[#1a1a21] border border-[#2a2a35]">
+                    <div className="flex gap-1 p-1 rounded-lg bg-ui-800 border border-ui-600">
                         {(['solid', 'dashed', 'dotted'] as LineStyle[]).map((s) => (
                             <button key={s} type="button" className={segClass(style === s)} onClick={() => onChange({ lineStyle: s })}>
                                 {s.charAt(0).toUpperCase() + s.slice(1)}

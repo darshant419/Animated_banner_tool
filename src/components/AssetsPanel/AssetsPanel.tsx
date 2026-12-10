@@ -180,8 +180,8 @@ export const AssetsPanel: React.FC = () => {
 
     return (
         <>
-            <div className="w-80 bg-[#15151c] border-r border-[#2a2a35] flex flex-col h-full z-10">
-            <div className="p-4 border-b border-[#232330]">
+            <div className="w-80 bg-ui-850 border-r border-ui-600 flex flex-col h-full z-10">
+            <div className="p-4 border-b border-ui-700">
                 <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                         <h2 className="text-sm font-semibold text-gray-100">Assets</h2>
@@ -219,7 +219,7 @@ export const AssetsPanel: React.FC = () => {
                 </div>
 
                 {uploadingCount > 0 && (
-                    <div className="w-full bg-[#232330] rounded-full h-1.5 mb-3 overflow-hidden">
+                    <div className="w-full bg-ui-700 rounded-full h-1.5 mb-3 overflow-hidden">
                         <div
                             className="bg-red-500 h-full transition-all duration-200"
                             style={{ width: `${uploadProgress}%` }}
@@ -232,7 +232,7 @@ export const AssetsPanel: React.FC = () => {
                     <input
                         type="text"
                         placeholder="Search assets..."
-                        className="w-full pl-9 pr-4 py-2 bg-[#1a1a21] border border-[#232330] rounded-md text-sm focus:outline-none focus:border-red-500 text-gray-100 placeholder-gray-500"
+                        className="w-full pl-9 pr-4 py-2 bg-ui-800 border border-ui-700 rounded-md text-sm focus:outline-none focus:border-red-500 text-gray-100 placeholder-gray-500"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                     />
@@ -257,7 +257,7 @@ export const AssetsPanel: React.FC = () => {
                         {filteredUploads.map((asset) => (
                             <div
                                 key={asset.id}
-                                className="relative aspect-square bg-[#1a1a21] rounded-lg overflow-hidden hover:bg-red-500/10 transition-colors group cursor-pointer border border-[#232330] hover:border-red-500/50"
+                                className="relative aspect-square bg-ui-800 rounded-lg overflow-hidden hover:bg-red-500/10 transition-colors group cursor-pointer border border-ui-700 hover:border-red-500/50"
                                 onClick={() => addUploadedAsset(asset)}
                             >
                                 {asset.type.startsWith('video/') ? (

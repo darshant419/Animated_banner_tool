@@ -302,6 +302,17 @@ export const TEXT_ANIMATIONS: TextAnimationEffect[] = [
         easing: 'easeOutCirc',
     },
     {
+        id: 'ml15l',
+        label: 'Out Now Letters',
+        description: 'Giant letters slam down one after another, no overlap',
+        unit: 'letters',
+        frames: { main: fadeIn('scale(14)', 'scale(1)') },
+        // Stagger == duration: each letter lands before the next one starts.
+        duration: 400,
+        stagger: (i) => 400 * i,
+        easing: 'easeOutCirc',
+    },
+    {
         id: 'ml16',
         label: 'Drop In',
         description: 'Letters drop down from behind a mask',

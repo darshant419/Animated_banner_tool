@@ -20,6 +20,7 @@ vi.mock('firebase/firestore', () => ({
     query: vi.fn(),
     orderBy: vi.fn(),
     serverTimestamp: serverTimestampMock,
+    deleteField: vi.fn(() => 'delete-field'),
 }));
 
 const makeProject = () => ({
@@ -79,5 +80,27 @@ describe('projectService Firestore saves', () => {
         expect(payload.elements[0].anim.keyframes[0]).not.toHaveProperty('x');
         expect(payload.elements[0].anim.keyframes[0].easing).toBe('power2.out');
         expect(serverTimestampMock).toHaveBeenCalled();
+    });
+});
+
+describe('moving a project to another folder', () => {
+    beforeEach(() => {
+        setDocMock.mockReset();
+    });
+
+    it('writes only the client / brand fields, merged into the project', async () => {
+        const { moveProjectToFolder } = await import('./projectService');
+        await moveProjectToFolder('proj_1', { client: '  Orserdu ', brandType: 'unbranded' });
+        expect(setDocMock).toHaveBeenCalledWith(
+            'project-ref',
+            { client: 'Orserdu', brandType: 'unbranded', updatedAt: 'server-timestamp' },
+            { merge: true },
+        );
+    });
+
+    it('clears the folder when no client is given', async () => {
+        const { moveProjectToFolder } = await import('./projectService');
+        await moveProjectToFolder('proj_1', {});
+        expect(setDocMock.mock.calls[0][1]).toMatchObject({ client: 'delete-field', brandType: 'delete-field' });
     });
 });

@@ -22,10 +22,12 @@ import {
     Layers,
     SlidersHorizontal,
     Image as ImageIcon,
+    MonitorPlay,
 } from 'lucide-react';
 import { useDesignStore, getArtboardPresets } from '../../store/designStore';
 import type { AppMode } from '../ModeSelect/ModeSelect';
 import { navigate } from '../../router/hashRouter';
+import { ThemeToggle } from '../../theme/ThemeToggle';
 import { useMediaQuery, BREAKPOINTS } from '../../hooks/useMediaQuery';
 
 /** Closes a popover when clicking outside it or pressing Escape. */
@@ -47,7 +49,7 @@ const useDismiss = (open: boolean, close: () => void) => {
     return ref;
 };
 
-const Divider = () => <div className="h-6 w-px bg-white/[0.07] shrink-0" />;
+const Divider = () => <div className="h-6 w-px bg-overlay/[0.07] shrink-0" />;
 
 /** Square ghost icon button. */
 const IconButton: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }> = ({ active, className = '', children, ...rest }) => (
@@ -55,7 +57,7 @@ const IconButton: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { act
         {...rest}
         className={`h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-lg transition
             disabled:opacity-30 disabled:cursor-not-allowed
-            ${active ? 'bg-white/10 text-white' : 'text-[#8b8b9e] hover:text-white hover:bg-white/[0.06]'} ${className}`}
+            ${active ? 'bg-overlay/10 text-gray-50' : 'text-ui-300 hover:text-gray-50 hover:bg-overlay/[0.06]'} ${className}`}
     >
         {children}
     </button>
@@ -65,16 +67,16 @@ const MenuItem: React.FC<{ icon: React.ReactNode; label: string; hint?: string; 
     <button
         onClick={onClick}
         disabled={disabled}
-        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[12.5px] text-[#d6d6e2] hover:bg-white/[0.06] disabled:opacity-30 disabled:hover:bg-transparent transition text-left"
+        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[12.5px] text-ui-100 hover:bg-overlay/[0.06] disabled:opacity-30 disabled:hover:bg-transparent transition text-left"
     >
-        <span className="text-[#8b8b9e] shrink-0">{icon}</span>
+        <span className="text-ui-300 shrink-0">{icon}</span>
         <span className="flex-1 truncate">{label}</span>
-        {hint && <span className="text-[10px] text-[#5d5d70] font-mono">{hint}</span>}
+        {hint && <span className="text-[10px] text-ui-400 font-mono">{hint}</span>}
     </button>
 );
 
 const MENU_CLASS =
-    'absolute top-full mt-2 z-[10000] min-w-[220px] p-1.5 rounded-xl border border-white/[0.08] bg-[#14141c]/95 backdrop-blur-xl shadow-[0_16px_40px_rgba(0,0,0,0.55)]';
+    'absolute top-full mt-2 z-[10000] min-w-[220px] p-1.5 rounded-xl border border-overlay/[0.08] bg-ui-900/95 backdrop-blur-xl shadow-[0_16px_40px_rgba(0,0,0,0.55)]';
 
 interface EditorHeaderProps {
     mode: AppMode;
@@ -85,6 +87,8 @@ interface EditorHeaderProps {
     onSaveTemplate: () => void;
     templateSaved: boolean;
     onOpenCampaign: () => void;
+    /** Saves pending edits, then opens the all-sizes preview page. */
+    onOpenPreview?: () => void;
     /** Shown when the Properties panel is a drawer (narrow screens). */
     propertiesToggle?: { open: boolean; onToggle: () => void };
 }
@@ -104,6 +108,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
     onSaveTemplate,
     templateSaved,
     onOpenCampaign,
+    onOpenPreview,
     propertiesToggle,
 }) => {
     const {
@@ -165,8 +170,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
 
     const addSizeMenu = (
         <div className={`${MENU_CLASS} right-0 max-h-[60vh] overflow-y-auto`}>
-            <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#5d5d70]">Add size</div>
-            {availablePresets.length === 0 && <div className="px-2.5 py-2 text-xs text-[#8b8b9e]">All common sizes added</div>}
+            <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ui-400">Add size</div>
+            {availablePresets.length === 0 && <div className="px-2.5 py-2 text-xs text-ui-300">All common sizes added</div>}
             {availablePresets.map((p) => (
                 <MenuItem
                     key={p.label}
@@ -176,13 +181,13 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                     onClick={() => { addArtboard(p.width, p.height, p.label); setAddOpen(false); setSizesOpen(false); }}
                 />
             ))}
-            <div className="my-1 h-px bg-white/[0.06]" />
+            <div className="my-1 h-px bg-overlay/[0.06]" />
             <MenuItem icon={<Layers size={13} />} label="Multi-size campaign…" onClick={() => { onOpenCampaign(); setAddOpen(false); setSizesOpen(false); }} />
         </div>
     );
 
     return (
-        <header className="h-14 shrink-0 flex items-center gap-2 px-2 sm:px-3 bg-[#0e0e14]/95 backdrop-blur-xl border-b border-white/[0.06] relative z-[60]">
+        <header className="h-14 shrink-0 flex items-center gap-2 px-2 sm:px-3 bg-ui-925/95 backdrop-blur-xl border-b border-overlay/[0.06] relative z-[60]">
             {/* ── Left: identity + project ───────────────────────────────── */}
             <IconButton onClick={() => navigate('/')} title="Back to dashboard">
                 <Home size={16} />
@@ -194,7 +199,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                 </div>
                 {isXl && (
                     <div className="leading-tight">
-                        <div className="text-[13px] font-semibold text-white tracking-tight">Banner Studio</div>
+                        <div className="text-[13px] font-semibold text-gray-50 tracking-tight">Banner Studio</div>
                         <div className="text-[9.5px] font-bold tracking-wider text-red-500">
                             {mode === 'emr' ? 'EMR' : 'ANIMATED'}
                         </div>
@@ -212,12 +217,12 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                         value={projectName}
                         onChange={(e) => setProjectName(e.target.value)}
                         placeholder="Untitled Banner"
-                        className="w-[104px] sm:w-[150px] xl:w-[190px] bg-transparent hover:bg-white/[0.04] focus:bg-white/[0.06] rounded-md px-2 py-0.5 text-[13px] font-semibold text-white placeholder-[#5d5d70] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]/50 truncate transition"
+                        className="w-[104px] sm:w-[150px] xl:w-[190px] bg-transparent hover:bg-overlay/[0.04] focus:bg-overlay/[0.06] rounded-md px-2 py-0.5 text-[13px] font-semibold text-gray-50 placeholder-ui-400 focus:outline-none focus:ring-1 focus:ring-[#00d4aa]/50 truncate transition"
                         title="Rename banner"
                     />
                     {isSm && (
                         <div
-                            className={`px-2 flex items-center gap-1 text-[10px] leading-none whitespace-nowrap ${saveError ? 'text-red-400' : 'text-[#6d6d80]'}`}
+                            className={`px-2 flex items-center gap-1 text-[10px] leading-none whitespace-nowrap ${saveError ? 'text-red-400' : 'text-ui-350'}`}
                             title="Changes are saved automatically"
                             aria-live="polite"
                         >
@@ -231,7 +236,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                     disabled={isSaving}
                     className={`h-8 shrink-0 inline-flex items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold transition ${saveSuccess
                         ? 'bg-[#00d4aa]/15 text-[#00d4aa]'
-                        : 'bg-white/[0.06] text-white hover:bg-white/[0.1]'}`}
+                        : 'bg-overlay/[0.06] text-gray-50 hover:bg-overlay/[0.1]'}`}
                     title="Auto-save is on — click (or Ctrl+S) to save right now"
                 >
                     {isSaving ? <Loader2 size={13} className="animate-spin" /> : saveSuccess ? <Check size={13} /> : <Save size={13} />}
@@ -242,7 +247,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
             {/* ── Centre: sizes ─────────────────────────────────────────── */}
             <div className="flex-1 min-w-0 flex justify-center">
                 {isLg ? (
-                    <div className="flex items-center gap-1 min-w-0 max-w-full p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+                    <div className="flex items-center gap-1 min-w-0 max-w-full p-1 rounded-xl bg-overlay/[0.03] border border-overlay/[0.06]">
                         <div className="flex items-center gap-0.5 min-w-0 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
                             {artboards.map((ab) => {
                                 const active = activeArtboardId === ab.id;
@@ -252,7 +257,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                                         onClick={() => setActiveArtboard(ab.id)}
                                         className={`h-7 shrink-0 px-2.5 rounded-lg text-[11.5px] font-medium tabular-nums transition ${active
                                             ? 'bg-red-600 text-white shadow-[0_2px_10px_rgba(220,38,38,0.25)]'
-                                            : 'text-[#8b8b9e] hover:text-white hover:bg-white/[0.06]'}`}
+                                            : 'text-ui-300 hover:text-gray-50 hover:bg-overlay/[0.06]'}`}
                                         title={`${ab.label} — ${ab.width}×${ab.height}`}
                                     >
                                         {ab.width}×{ab.height}
@@ -271,16 +276,16 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                     <div className="relative" ref={sizesRef}>
                         <button
                             onClick={() => setSizesOpen((v) => !v)}
-                            className="h-8 inline-flex items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold tabular-nums bg-white/[0.04] border border-white/[0.07] text-white hover:bg-white/[0.08] transition"
+                            className="h-8 inline-flex items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold tabular-nums bg-overlay/[0.04] border border-overlay/[0.07] text-gray-50 hover:bg-overlay/[0.08] transition"
                             title="Switch banner size"
                         >
                             <span className="w-1.5 h-1.5 rounded-full bg-red-600" />
                             {activeBoard ? `${activeBoard.width}×${activeBoard.height}` : 'Size'}
-                            <ChevronDown size={13} className="text-[#8b8b9e]" />
+                            <ChevronDown size={13} className="text-ui-300" />
                         </button>
                         {sizesOpen && (
                             <div className={`${MENU_CLASS} left-1/2 -translate-x-1/2 max-h-[65vh] overflow-y-auto`}>
-                                <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#5d5d70]">Sizes</div>
+                                <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ui-400">Sizes</div>
                                 {artboards.map((ab) => (
                                     <MenuItem
                                         key={ab.id}
@@ -290,7 +295,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                                         onClick={() => { setActiveArtboard(ab.id); setSizesOpen(false); }}
                                     />
                                 ))}
-                                <div className="my-1 h-px bg-white/[0.06]" />
+                                <div className="my-1 h-px bg-overlay/[0.06]" />
                                 {availablePresets.slice(0, 6).map((p) => (
                                     <MenuItem
                                         key={p.label}
@@ -307,9 +312,10 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                 )}
             </div>
 
-            {/* ── Right: history, preview, export ───────────────────────── */}
+            {/* ── Right: theme, history, preview, export ────────────────── */}
+            <ThemeToggle />
             {isSm && (
-                <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] shrink-0">
+                <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-overlay/[0.03] border border-overlay/[0.06] shrink-0">
                     <IconButton onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" className="!h-7 !w-7"><Undo2 size={15} /></IconButton>
                     <IconButton onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)" className="!h-7 !w-7"><Redo2 size={15} /></IconButton>
                 </div>
@@ -335,7 +341,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                             <>
                                 <MenuItem icon={<Undo2 size={14} />} label="Undo" hint="Ctrl+Z" disabled={!canUndo} onClick={() => { undo(); }} />
                                 <MenuItem icon={<Redo2 size={14} />} label="Redo" hint="Ctrl+Y" disabled={!canRedo} onClick={() => { redo(); }} />
-                                <div className="my-1 h-px bg-white/[0.06]" />
+                                <div className="my-1 h-px bg-overlay/[0.06]" />
                             </>
                         )}
                         <MenuItem icon={<FolderOpen size={14} />} label="Projects library" onClick={() => { onOpenProjects(); setMoreOpen(false); }} />
@@ -347,10 +353,13 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                         {projectId && (
                             <MenuItem icon={<ExternalLink size={14} />} label="Open banner page" onClick={() => { navigate(`/banners/${projectId}`); setMoreOpen(false); }} />
                         )}
+                        {projectId && onOpenPreview && (
+                            <MenuItem icon={<MonitorPlay size={14} />} label="Preview all sizes" onClick={() => { onOpenPreview(); setMoreOpen(false); }} />
+                        )}
                         <MenuItem icon={<Layers size={14} />} label="Multi-size campaign…" onClick={() => { onOpenCampaign(); setMoreOpen(false); }} />
                         {onChangeMode && (
                             <>
-                                <div className="my-1 h-px bg-white/[0.06]" />
+                                <div className="my-1 h-px bg-overlay/[0.06]" />
                                 <MenuItem
                                     icon={<RefreshCcw size={14} />}
                                     label={`Switch mode (${mode === 'emr' ? 'EMR' : 'Animated'})`}
@@ -373,8 +382,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
             <button
                 onClick={() => setIsPlaying(!isPlaying)}
                 className={`h-8 shrink-0 inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-[12px] font-semibold transition border ${isPlaying
-                    ? 'bg-white text-[#0e0e14] border-white'
-                    : 'bg-transparent text-white border-white/[0.14] hover:bg-white/[0.06]'}`}
+                    ? 'bg-ui-50 text-ui-925 border-ui-50'
+                    : 'bg-transparent text-gray-50 border-overlay/[0.14] hover:bg-overlay/[0.06]'}`}
                 title={isPlaying ? 'Stop preview' : 'Preview animation'}
             >
                 {isPlaying ? <Square size={12} fill="currentColor" /> : <Play size={13} fill="currentColor" />}

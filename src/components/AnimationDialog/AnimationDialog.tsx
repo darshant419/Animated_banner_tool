@@ -271,18 +271,18 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                     maxWidth: '95vw',
                     height: '88vh',
                     maxHeight: 780,
-                    background: '#0f0f18',
-                    border: '1px solid #1e1e2e',
+                    background: 'rgb(var(--ui-925))',
+                    border: '1px solid rgb(var(--ui-750))',
                     borderRadius: 16,
                     boxShadow: '0 32px 80px rgba(0,0,0,0.7)',
-                    color: '#d0d0e0',
+                    color: 'rgb(var(--ui-100))',
                 }}
                 onClick={(e) => e.stopPropagation()}
             >
                 {/* ── Header ──────────────────────────────────────────────── */}
                 <div
                     className="flex items-center justify-between px-5 shrink-0"
-                    style={{ height: 60, background: '#0b0b14', borderBottom: '1px solid #1a1a28' }}
+                    style={{ height: 60, background: 'rgb(var(--ui-950))', borderBottom: '1px solid rgb(var(--ui-800))' }}
                 >
                     <div className="flex items-center gap-3">
                         <div
@@ -296,16 +296,16 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                         </div>
                         <div>
                             <div className="flex items-center gap-2">
-                                <h2 className="text-sm font-bold" style={{ color: '#e0e0f0', letterSpacing: '-0.01em' }}>
+                                <h2 className="text-sm font-bold" style={{ color: 'rgb(var(--ui-75))', letterSpacing: '-0.01em' }}>
                                     Animation Studio
                                 </h2>
                                 {selectedElement ? (
                                     <span
                                         className="text-[10px] px-2 py-0.5 rounded-full font-medium"
                                         style={{
-                                            background: '#1a1a28',
-                                            border: '1px solid #252535',
-                                            color: '#8080a0',
+                                            background: 'rgb(var(--ui-800))',
+                                            border: '1px solid rgb(var(--ui-650))',
+                                            color: 'rgb(var(--ui-300))',
                                         }}
                                     >
                                         {wholeGroupName
@@ -318,7 +318,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                     </span>
                                 )}
                             </div>
-                            <p className="text-[10px] mt-0.5" style={{ color: '#4a4a6a' }}>
+                            <p className="text-[10px] mt-0.5" style={{ color: 'rgb(var(--ui-450))' }}>
                                 Entrance · Exit · Emphasis · Stagger sequences
                             </p>
                         </div>
@@ -327,9 +327,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                     <button
                         onClick={onClose}
                         className="p-2 rounded-lg transition"
-                        style={{ color: '#5a5a7a' }}
-                        onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = '#d0d0e0'; (e.currentTarget as HTMLElement).style.background = '#1a1a28'; }}
-                        onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = '#5a5a7a'; (e.currentTarget as HTMLElement).style.background = 'transparent'; }}
+                        style={{ color: 'rgb(var(--ui-400))' }}
+                        onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = 'rgb(var(--ui-100))'; (e.currentTarget as HTMLElement).style.background = 'rgb(var(--ui-800))'; }}
+                        onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = 'rgb(var(--ui-400))'; (e.currentTarget as HTMLElement).style.background = 'transparent'; }}
                     >
                         <X size={18} />
                     </button>
@@ -338,7 +338,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                 {/* ── Tab nav ──────────────────────────────────────────────── */}
                 <div
                     className="flex items-center px-3 sm:px-5 gap-1 shrink-0 overflow-x-auto"
-                    style={{ height: 46, background: '#0d0d16', borderBottom: '1px solid #1a1a28', scrollbarWidth: 'none' }}
+                    style={{ height: 46, background: 'rgb(var(--ui-925))', borderBottom: '1px solid rgb(var(--ui-800))', scrollbarWidth: 'none' }}
                 >
                     {(['in', 'loop', 'out', 'text', 'sequence'] as const).map((t) => {
                         const meta = TAB_META[t];
@@ -351,10 +351,10 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 style={{
                                     background: active ? meta.bg : 'transparent',
                                     border: `1px solid ${active ? meta.border : 'transparent'}`,
-                                    color: active ? meta.color : '#5a5a7a',
+                                    color: active ? meta.color : 'rgb(var(--ui-400))',
                                 }}
                             >
-                                <span style={{ color: active ? meta.color : '#4a4a6a' }}>{meta.icon}</span>
+                                <span style={{ color: active ? meta.color : 'rgb(var(--ui-450))' }}>{meta.icon}</span>
                                 {meta.label}
                                 {active && (
                                     <span
@@ -376,18 +376,18 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                 ) : activeTab !== 'sequence' ? (
                     <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-y-auto md:overflow-visible">
                         {/* Left: search + grid */}
-                        <div className="flex-1 flex flex-col min-w-0 min-h-[320px] md:min-h-0 md:border-r border-[#1a1a28]">
+                        <div className="flex-1 flex flex-col min-w-0 min-h-[320px] md:min-h-0 md:border-r border-ui-800">
                             {/* Search + categories */}
                             <div
                                 className="px-4 py-3 space-y-2 shrink-0"
-                                style={{ background: '#0b0b14', borderBottom: '1px solid #1a1a28' }}
+                                style={{ background: 'rgb(var(--ui-950))', borderBottom: '1px solid rgb(var(--ui-800))' }}
                             >
                                 {/* Search */}
                                 <div className="relative">
                                     <Search
                                         size={13}
                                         className="absolute"
-                                        style={{ left: 10, top: '50%', transform: 'translateY(-50%)', color: '#4a4a6a' }}
+                                        style={{ left: 10, top: '50%', transform: 'translateY(-50%)', color: 'rgb(var(--ui-450))' }}
                                     />
                                     <input
                                         type="text"
@@ -396,20 +396,20 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                         onChange={(e) => setSearchQuery(e.target.value)}
                                         className="w-full text-xs focus:outline-none"
                                         style={{
-                                            background: '#13131e',
-                                            border: '1px solid #222232',
+                                            background: 'rgb(var(--ui-900))',
+                                            border: '1px solid rgb(var(--ui-700))',
                                             borderRadius: 8,
                                             padding: '7px 32px',
-                                            color: '#c0c0d8',
+                                            color: 'rgb(var(--ui-150))',
                                         }}
                                         onFocus={(e) => (e.target.style.borderColor = accent.color)}
-                                        onBlur={(e) => (e.target.style.borderColor = '#222232')}
+                                        onBlur={(e) => (e.target.style.borderColor = 'rgb(var(--ui-700))')}
                                     />
                                     {searchQuery && (
                                         <button
                                             onClick={() => setSearchQuery('')}
                                             className="absolute"
-                                            style={{ right: 10, top: '50%', transform: 'translateY(-50%)', color: '#5a5a7a' }}
+                                            style={{ right: 10, top: '50%', transform: 'translateY(-50%)', color: 'rgb(var(--ui-400))' }}
                                         >
                                             <X size={13} />
                                         </button>
@@ -426,9 +426,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                                 onClick={() => setSelectedCategory(cat)}
                                                 className="px-2.5 py-1 rounded-lg text-[10px] font-medium whitespace-nowrap transition"
                                                 style={{
-                                                    background: active ? `${accent.color}20` : '#13131e',
-                                                    border: `1px solid ${active ? accent.border : '#1e1e2e'}`,
-                                                    color: active ? accent.color : '#5a5a7a',
+                                                    background: active ? `${accent.color}20` : 'rgb(var(--ui-900))',
+                                                    border: `1px solid ${active ? accent.border : 'rgb(var(--ui-750))'}`,
+                                                    color: active ? accent.color : 'rgb(var(--ui-400))',
                                                     flexShrink: 0,
                                                 }}
                                             >
@@ -442,7 +442,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                             {/* Preset grid */}
                             <div
                                 className="flex-1 p-3 overflow-y-auto"
-                                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 8, alignContent: 'start', background: '#0c0c15' }}
+                                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 8, alignContent: 'start', background: 'rgb(var(--ui-950))' }}
                             >
                                 {/* None card */}
                                 <button
@@ -452,17 +452,17 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                         height: 76,
                                         padding: '10px 12px',
                                         borderRadius: 10,
-                                        background: currentPreset === 'none' ? '#1a1a28' : '#11111a',
-                                        border: `1px solid ${currentPreset === 'none' ? '#2e2e40' : '#1e1e2c'}`,
+                                        background: currentPreset === 'none' ? 'rgb(var(--ui-800))' : 'rgb(var(--ui-925))',
+                                        border: `1px solid ${currentPreset === 'none' ? 'rgb(var(--ui-550))' : 'rgb(var(--ui-750))'}`,
                                     }}
-                                    onMouseEnter={(e) => { if (currentPreset !== 'none') (e.currentTarget as HTMLElement).style.borderColor = '#2e2e40'; }}
-                                    onMouseLeave={(e) => { if (currentPreset !== 'none') (e.currentTarget as HTMLElement).style.borderColor = '#1e1e2c'; }}
+                                    onMouseEnter={(e) => { if (currentPreset !== 'none') (e.currentTarget as HTMLElement).style.borderColor = 'rgb(var(--ui-550))'; }}
+                                    onMouseLeave={(e) => { if (currentPreset !== 'none') (e.currentTarget as HTMLElement).style.borderColor = 'rgb(var(--ui-750))'; }}
                                 >
                                     <div className="flex items-center justify-between">
-                                        <span className="text-xs font-bold" style={{ color: '#a0a0b8' }}>None</span>
+                                        <span className="text-xs font-bold" style={{ color: 'rgb(var(--ui-250))' }}>None</span>
                                         {currentPreset === 'none' && <Check size={13} style={{ color: accent.color }} />}
                                     </div>
-                                    <span className="text-[10px]" style={{ color: '#4a4a62' }}>No preset / keyframe only</span>
+                                    <span className="text-[10px]" style={{ color: 'rgb(var(--ui-450))' }}>No preset / keyframe only</span>
                                 </button>
 
                                 {filteredPresets.map((preset) => {
@@ -478,20 +478,20 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                                 borderRadius: 10,
                                                 background: isSelected
                                                     ? `${accent.color}12`
-                                                    : '#11111a',
-                                                border: `1px solid ${isSelected ? accent.color + '50' : '#1e1e2c'}`,
+                                                    : 'rgb(var(--ui-925))',
+                                                border: `1px solid ${isSelected ? accent.color + '50' : 'rgb(var(--ui-750))'}`,
                                                 boxShadow: isSelected ? `0 0 12px ${accent.color}15` : 'none',
                                             }}
                                             onMouseEnter={(e) => {
                                                 if (!isSelected) {
                                                     (e.currentTarget as HTMLElement).style.borderColor = accent.color + '35';
-                                                    (e.currentTarget as HTMLElement).style.background = '#15151f';
+                                                    (e.currentTarget as HTMLElement).style.background = 'rgb(var(--ui-850))';
                                                 }
                                             }}
                                             onMouseLeave={(e) => {
                                                 if (!isSelected) {
-                                                    (e.currentTarget as HTMLElement).style.borderColor = '#1e1e2c';
-                                                    (e.currentTarget as HTMLElement).style.background = '#11111a';
+                                                    (e.currentTarget as HTMLElement).style.borderColor = 'rgb(var(--ui-750))';
+                                                    (e.currentTarget as HTMLElement).style.background = 'rgb(var(--ui-925))';
                                                 }
                                             }}
                                         >
@@ -506,7 +506,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                             <div className="flex items-center justify-between gap-1">
                                                 <span
                                                     className="text-xs font-bold truncate"
-                                                    style={{ color: isSelected ? accent.color : '#b0b0c8' }}
+                                                    style={{ color: isSelected ? accent.color : 'rgb(var(--ui-200))' }}
                                                 >
                                                     {preset.label}
                                                 </span>
@@ -514,7 +514,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                             </div>
 
                                             <div className="flex items-center justify-between">
-                                                <span className="text-[9px]" style={{ color: '#4a4a62' }}>{preset.category}</span>
+                                                <span className="text-[9px]" style={{ color: 'rgb(var(--ui-450))' }}>{preset.category}</span>
                                                 {preset.loop && (
                                                     <span
                                                         className="text-[9px] px-1.5 py-0.5 rounded font-medium"
@@ -531,7 +531,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 {filteredPresets.length === 0 && (
                                     <div
                                         className="col-span-3 text-center py-12 text-xs"
-                                        style={{ color: '#3a3a52' }}
+                                        style={{ color: 'rgb(var(--ui-500))' }}
                                     >
                                         No presets match "{searchQuery}"
                                     </div>
@@ -541,15 +541,15 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
 
                         {/* Right: controls */}
                         <div
-                            className="shrink-0 flex flex-col md:overflow-y-auto w-full md:w-[280px] border-t md:border-t-0 border-[#1a1a28]"
-                            style={{ background: '#0d0d16', gap: 0 }}
+                            className="shrink-0 flex flex-col md:overflow-y-auto w-full md:w-[280px] border-t md:border-t-0 border-ui-800"
+                            style={{ background: 'rgb(var(--ui-925))', gap: 0 }}
                         >
                             {/* Direction pad */}
-                            <div className="p-4" style={{ borderBottom: '1px solid #1a1a28' }}>
+                            <div className="p-4" style={{ borderBottom: '1px solid rgb(var(--ui-800))' }}>
                                 <div className="flex items-center justify-between mb-2">
                                     <label
                                         className="text-[10px] font-semibold uppercase tracking-wider"
-                                        style={{ color: '#5a5a7a' }}
+                                        style={{ color: 'rgb(var(--ui-400))' }}
                                     >
                                         Direction
                                     </label>
@@ -564,8 +564,8 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                     style={{
                                         gridTemplateColumns: 'repeat(3, 1fr)',
                                         gap: 4,
-                                        background: '#0a0a12',
-                                        border: '1px solid #1a1a28',
+                                        background: 'rgb(var(--ui-950))',
+                                        border: '1px solid rgb(var(--ui-800))',
                                         borderRadius: 10,
                                         padding: 6,
                                     }}
@@ -590,9 +590,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                                 className="flex items-center justify-center rounded-lg transition"
                                                 style={{
                                                     height: 34,
-                                                    background: isActive ? `${accent.color}22` : '#13131e',
-                                                    border: `1px solid ${isActive ? accent.border : '#1e1e2e'}`,
-                                                    color: isActive ? accent.color : disabled ? '#2e2e42' : '#5a5a7a',
+                                                    background: isActive ? `${accent.color}22` : 'rgb(var(--ui-900))',
+                                                    border: `1px solid ${isActive ? accent.border : 'rgb(var(--ui-750))'}`,
+                                                    color: isActive ? accent.color : disabled ? 'rgb(var(--ui-550))' : 'rgb(var(--ui-400))',
                                                     opacity: disabled ? 0.45 : 1,
                                                     cursor: disabled ? 'not-allowed' : 'pointer',
                                                 }}
@@ -603,9 +603,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                                     (e.currentTarget as HTMLElement).style.borderColor = accent.border;
                                                 }}
                                                 onMouseLeave={(e) => {
-                                                    (e.currentTarget as HTMLElement).style.background = isActive ? `${accent.color}22` : '#13131e';
-                                                    (e.currentTarget as HTMLElement).style.color = isActive ? accent.color : disabled ? '#2e2e42' : '#5a5a7a';
-                                                    (e.currentTarget as HTMLElement).style.borderColor = isActive ? accent.border : '#1e1e2e';
+                                                    (e.currentTarget as HTMLElement).style.background = isActive ? `${accent.color}22` : 'rgb(var(--ui-900))';
+                                                    (e.currentTarget as HTMLElement).style.color = isActive ? accent.color : disabled ? 'rgb(var(--ui-550))' : 'rgb(var(--ui-400))';
+                                                    (e.currentTarget as HTMLElement).style.borderColor = isActive ? accent.border : 'rgb(var(--ui-750))';
                                                 }}
                                             >
                                                 {d.icon}
@@ -614,7 +614,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                     })}
                                 </div>
                                 {!hasDirections && (
-                                    <p className="mt-2 text-[10px] leading-snug" style={{ color: '#4a4a62' }}>
+                                    <p className="mt-2 text-[10px] leading-snug" style={{ color: 'rgb(var(--ui-450))' }}>
                                         {currentPreset === 'none'
                                             ? 'Pick a preset first to choose a direction.'
                                             : 'This preset has no direction variants.'}
@@ -623,15 +623,15 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                             </div>
 
                             {/* Timing */}
-                            <div className="p-4 space-y-4" style={{ borderBottom: '1px solid #1a1a28' }}>
-                                <label className="text-[10px] font-semibold uppercase tracking-wider block" style={{ color: '#5a5a7a' }}>
+                            <div className="p-4 space-y-4" style={{ borderBottom: '1px solid rgb(var(--ui-800))' }}>
+                                <label className="text-[10px] font-semibold uppercase tracking-wider block" style={{ color: 'rgb(var(--ui-400))' }}>
                                     Timing
                                 </label>
 
                                 {/* Duration */}
                                 <div className="space-y-2">
                                     <div className="flex justify-between items-center">
-                                        <span className="text-xs" style={{ color: '#8a8aaa' }}>Duration</span>
+                                        <span className="text-xs" style={{ color: 'rgb(var(--ui-300))' }}>Duration</span>
                                         <span className="text-xs font-bold font-mono" style={{ color: accent.color }}>
                                             {currentDuration}s
                                         </span>
@@ -656,9 +656,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                                 }}
                                                 className="flex-1 py-1 text-[10px] font-medium rounded transition"
                                                 style={{
-                                                    background: currentDuration === sec ? `${accent.color}20` : '#13131e',
-                                                    border: `1px solid ${currentDuration === sec ? accent.border : '#1e1e2e'}`,
-                                                    color: currentDuration === sec ? accent.color : '#5a5a7a',
+                                                    background: currentDuration === sec ? `${accent.color}20` : 'rgb(var(--ui-900))',
+                                                    border: `1px solid ${currentDuration === sec ? accent.border : 'rgb(var(--ui-750))'}`,
+                                                    color: currentDuration === sec ? accent.color : 'rgb(var(--ui-400))',
                                                 }}
                                             >
                                                 {sec}s
@@ -670,10 +670,10 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 {/* Delay */}
                                 <div className="space-y-2">
                                     <div className="flex justify-between items-center">
-                                        <span className="text-xs" style={{ color: '#8a8aaa' }}>
+                                        <span className="text-xs" style={{ color: 'rgb(var(--ui-300))' }}>
                                             {activeTab === 'out' ? 'Gap After In' : 'Delay'}
                                         </span>
-                                        <span className="text-xs font-bold font-mono" style={{ color: '#8a8aaa' }}>
+                                        <span className="text-xs font-bold font-mono" style={{ color: 'rgb(var(--ui-300))' }}>
                                             {currentDelay}s
                                         </span>
                                     </div>
@@ -692,14 +692,14 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                             else updateTargets({ animationDelay: val });
                                         }}
                                         className="w-full h-1 rounded-lg appearance-none cursor-pointer"
-                                        style={{ accentColor: '#8a8aaa' }}
+                                        style={{ accentColor: 'rgb(var(--ui-300))' }}
                                     />
                                 </div>
 
                                 {/* Group: entrances together or one by one */}
                                 {isMulti && activeTab === 'in' && (
                                     <div className="space-y-2" data-group-timing>
-                                        <span className="text-xs" style={{ color: '#8a8aaa' }}>
+                                        <span className="text-xs" style={{ color: 'rgb(var(--ui-300))' }}>
                                             {wholeGroupName ? 'Group layers enter' : 'Selected layers enter'}
                                         </span>
                                         <div className="grid grid-cols-2 gap-1">
@@ -711,9 +711,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                                         onClick={() => setGroupTiming(id === 'together')}
                                                         className="py-1 text-[10px] font-medium rounded transition"
                                                         style={{
-                                                            background: active ? `${accent.color}20` : '#13131e',
-                                                            border: `1px solid ${active ? accent.border : '#1e1e2e'}`,
-                                                            color: active ? accent.color : '#5a5a7a',
+                                                            background: active ? `${accent.color}20` : 'rgb(var(--ui-900))',
+                                                            border: `1px solid ${active ? accent.border : 'rgb(var(--ui-750))'}`,
+                                                            color: active ? accent.color : 'rgb(var(--ui-400))',
                                                         }}
                                                     >
                                                         {label}
@@ -723,7 +723,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                         </div>
                                         {!groupPlaysTogether && (
                                             <div className="flex items-center gap-2">
-                                                <span className="text-[10px]" style={{ color: '#5a5a7a' }}>Gap</span>
+                                                <span className="text-[10px]" style={{ color: 'rgb(var(--ui-400))' }}>Gap</span>
                                                 <input
                                                     type="range"
                                                     min="0.05" max="1.5" step="0.05"
@@ -746,7 +746,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 {/* Repeat count — loop tab only */}
                                 {activeTab === 'loop' && (
                                     <div className="space-y-2">
-                                        <span className="text-xs" style={{ color: '#8a8aaa' }}>Repeat</span>
+                                        <span className="text-xs" style={{ color: 'rgb(var(--ui-300))' }}>Repeat</span>
                                         <LoopCountControl
                                             value={selectedElement?.animationLoopCount}
                                             onChange={(n) => selectedElement && updateTargets({ animationLoopCount: n })}
@@ -759,8 +759,8 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 {/* Easing */}
                                 <div className="space-y-2">
                                     <div className="flex items-center justify-between">
-                                        <span className="text-xs" style={{ color: '#8a8aaa' }}>Easing</span>
-                                        <span className="text-[10px] font-mono" style={{ color: '#5a5a7a' }}>
+                                        <span className="text-xs" style={{ color: 'rgb(var(--ui-300))' }}>Easing</span>
+                                        <span className="text-[10px] font-mono" style={{ color: 'rgb(var(--ui-400))' }}>
                                             {currentEasing ?? 'default'}
                                         </span>
                                     </div>
@@ -775,9 +775,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                                     disabled={disabled}
                                                     className="py-1 text-[10px] rounded transition"
                                                     style={{
-                                                        background: isActive ? `${accent.color}20` : '#13131e',
-                                                        border: `1px solid ${isActive ? accent.border : '#1e1e2e'}`,
-                                                        color: isActive ? accent.color : '#5a5a7a',
+                                                        background: isActive ? `${accent.color}20` : 'rgb(var(--ui-900))',
+                                                        border: `1px solid ${isActive ? accent.border : 'rgb(var(--ui-750))'}`,
+                                                        color: isActive ? accent.color : 'rgb(var(--ui-400))',
                                                         opacity: disabled ? 0.4 : 1,
                                                         cursor: disabled ? 'not-allowed' : 'pointer',
                                                     }}
@@ -788,8 +788,8 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                                     }}
                                                     onMouseLeave={(ev) => {
                                                         if (isActive) return;
-                                                        (ev.currentTarget as HTMLElement).style.background = '#13131e';
-                                                        (ev.currentTarget as HTMLElement).style.color = '#5a5a7a';
+                                                        (ev.currentTarget as HTMLElement).style.background = 'rgb(var(--ui-900))';
+                                                        (ev.currentTarget as HTMLElement).style.color = 'rgb(var(--ui-400))';
                                                     }}
                                                     title={e.id}
                                                 >
@@ -802,7 +802,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                         <button
                                             onClick={() => handleEasingSelect(undefined)}
                                             className="w-full py-1 text-[10px] rounded transition"
-                                            style={{ background: '#13131e', border: '1px solid #1e1e2e', color: '#5a5a7a' }}
+                                            style={{ background: 'rgb(var(--ui-900))', border: '1px solid rgb(var(--ui-750))', color: 'rgb(var(--ui-400))' }}
                                         >
                                             Reset to preset easing
                                         </button>
@@ -817,12 +817,12 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                     disabled={!selectedElement || currentPreset === 'none'}
                                     className="w-full py-2 text-xs font-semibold rounded-xl transition"
                                     style={{
-                                        background: '#13131e',
-                                        border: '1px solid #1e1e2e',
-                                        color: '#8a8aaa',
+                                        background: 'rgb(var(--ui-900))',
+                                        border: '1px solid rgb(var(--ui-750))',
+                                        color: 'rgb(var(--ui-300))',
                                     }}
-                                    onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = '#1a1a28'; }}
-                                    onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = '#13131e'; }}
+                                    onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = 'rgb(var(--ui-800))'; }}
+                                    onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = 'rgb(var(--ui-900))'; }}
                                 >
                                     Apply Style to All Layers
                                 </button>
@@ -833,13 +833,13 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                     /* ── Sequence / Stagger tab ──────────────────────────── */
                     <div
                         className="flex-1 overflow-y-auto"
-                        style={{ background: '#0c0c15', padding: 24 }}
+                        style={{ background: 'rgb(var(--ui-950))', padding: 24 }}
                     >
                         <div className="mb-5">
-                            <h3 className="text-sm font-bold mb-1" style={{ color: '#d0d0e8' }}>
+                            <h3 className="text-sm font-bold mb-1" style={{ color: 'rgb(var(--ui-100))' }}>
                                 Layer Sequencer & Auto-Stagger
                             </h3>
-                            <p className="text-xs" style={{ color: '#5a5a7a' }}>
+                            <p className="text-xs" style={{ color: 'rgb(var(--ui-400))' }}>
                                 {isMulti
                                     ? `Cascade the ${targets.length} selected layers${wholeGroupName ? ` of ${wholeGroupName}` : ''} so they enter one after another.`
                                     : 'Cascade all banner layers so elements enter smoothly one after another.'}
@@ -850,15 +850,15 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                             {/* Config */}
                             <div
                                 className="p-5 space-y-4 rounded-2xl"
-                                style={{ background: '#0f0f1c', border: '1px solid #1e1e2e' }}
+                                style={{ background: 'rgb(var(--ui-925))', border: '1px solid rgb(var(--ui-750))' }}
                             >
-                                <h4 className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: '#5a5a7a' }}>
+                                <h4 className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'rgb(var(--ui-400))' }}>
                                     Configuration
                                 </h4>
 
                                 <div className="space-y-2">
                                     <div className="flex items-center justify-between">
-                                        <label className="text-xs" style={{ color: '#8a8aaa' }}>Stagger Gap</label>
+                                        <label className="text-xs" style={{ color: 'rgb(var(--ui-300))' }}>Stagger Gap</label>
                                         <span className="text-xs font-bold font-mono" style={{ color: '#9b7df8' }}>{staggerGap}s</span>
                                     </div>
                                     <input
@@ -871,7 +871,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 </div>
 
                                 <div className="space-y-2">
-                                    <label className="text-xs block" style={{ color: '#8a8aaa' }}>Cascade Order</label>
+                                    <label className="text-xs block" style={{ color: 'rgb(var(--ui-300))' }}>Cascade Order</label>
                                     <div className="grid grid-cols-2 gap-2">
                                         {[
                                             { id: 'bottomToTop', label: 'Bottom → Top' },
@@ -884,9 +884,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                                 onClick={() => setStaggerOrder(ord.id as StaggerOrder)}
                                                 className="px-3 py-2 rounded-xl text-xs font-medium transition"
                                                 style={{
-                                                    background: staggerOrder === ord.id ? '#9b7df820' : '#13131e',
-                                                    border: `1px solid ${staggerOrder === ord.id ? '#9b7df840' : '#1e1e2e'}`,
-                                                    color: staggerOrder === ord.id ? '#9b7df8' : '#6a6a8a',
+                                                    background: staggerOrder === ord.id ? '#9b7df820' : 'rgb(var(--ui-900))',
+                                                    border: `1px solid ${staggerOrder === ord.id ? '#9b7df840' : 'rgb(var(--ui-750))'}`,
+                                                    color: staggerOrder === ord.id ? '#9b7df8' : 'rgb(var(--ui-350))',
                                                 }}
                                             >
                                                 {ord.label}
@@ -896,7 +896,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 </div>
 
                                 <div className="space-y-2">
-                                    <label className="text-xs block" style={{ color: '#8a8aaa' }}>Target</label>
+                                    <label className="text-xs block" style={{ color: 'rgb(var(--ui-300))' }}>Target</label>
                                     <div className="flex gap-2">
                                         {[
                                             { id: 'enter', label: 'Entrance Delay' },
@@ -907,9 +907,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                                 onClick={() => setStaggerTarget(t.id as 'enter' | 'main')}
                                                 className="flex-1 py-1.5 rounded-lg text-xs font-medium transition"
                                                 style={{
-                                                    background: staggerTarget === t.id ? '#9b7df820' : '#13131e',
-                                                    border: `1px solid ${staggerTarget === t.id ? '#9b7df840' : '#1e1e2e'}`,
-                                                    color: staggerTarget === t.id ? '#9b7df8' : '#6a6a8a',
+                                                    background: staggerTarget === t.id ? '#9b7df820' : 'rgb(var(--ui-900))',
+                                                    border: `1px solid ${staggerTarget === t.id ? '#9b7df840' : 'rgb(var(--ui-750))'}`,
+                                                    color: staggerTarget === t.id ? '#9b7df8' : 'rgb(var(--ui-350))',
                                                 }}
                                             >
                                                 {t.label}
@@ -935,9 +935,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                             {/* Layer preview */}
                             <div
                                 className="p-5 rounded-2xl flex flex-col"
-                                style={{ background: '#0f0f1c', border: '1px solid #1e1e2e' }}
+                                style={{ background: 'rgb(var(--ui-925))', border: '1px solid rgb(var(--ui-750))' }}
                             >
-                                <h4 className="text-[10px] font-semibold uppercase tracking-wider mb-3" style={{ color: '#5a5a7a' }}>
+                                <h4 className="text-[10px] font-semibold uppercase tracking-wider mb-3" style={{ color: 'rgb(var(--ui-400))' }}>
                                     Layers ({sequenceTargets.length})
                                 </h4>
 
@@ -947,18 +947,18 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                             key={el.id}
                                             className="flex items-center justify-between p-2 rounded-lg text-xs"
                                             style={{
-                                                background: '#0b0b14',
-                                                border: '1px solid #1a1a28',
+                                                background: 'rgb(var(--ui-950))',
+                                                border: '1px solid rgb(var(--ui-800))',
                                             }}
                                         >
-                                            <span className="font-medium truncate max-w-[120px]" style={{ color: '#b0b0c8' }}>
+                                            <span className="font-medium truncate max-w-[120px]" style={{ color: 'rgb(var(--ui-200))' }}>
                                                 {i + 1}. {el.name || el.type}
                                             </span>
                                             <div className="flex items-center gap-2">
                                                 <span className="font-mono text-[10px]" style={{ color: '#9b7df8' }}>
                                                     +{(el.enterDelay || 0).toFixed(2)}s
                                                 </span>
-                                                <span className="truncate max-w-[70px] text-[9px]" style={{ color: '#4a4a62' }}>
+                                                <span className="truncate max-w-[70px] text-[9px]" style={{ color: 'rgb(var(--ui-450))' }}>
                                                     {animationLabel(el.enterAnimation || el.animation || 'none')}
                                                 </span>
                                             </div>
@@ -969,9 +969,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 <button
                                     onClick={() => updateTargets({ enterDelay: 0, animationDelay: 0 }, sequenceTargets)}
                                     className="mt-4 w-full py-2 rounded-xl text-xs font-medium transition"
-                                    style={{ background: '#13131e', border: '1px solid #1e1e2e', color: '#6a6a8a' }}
-                                    onMouseEnter={(e) => (e.currentTarget.style.color = '#a0a0c0')}
-                                    onMouseLeave={(e) => (e.currentTarget.style.color = '#6a6a8a')}
+                                    style={{ background: 'rgb(var(--ui-900))', border: '1px solid rgb(var(--ui-750))', color: 'rgb(var(--ui-350))' }}
+                                    onMouseEnter={(e) => (e.currentTarget.style.color = 'rgb(var(--ui-250))')}
+                                    onMouseLeave={(e) => (e.currentTarget.style.color = 'rgb(var(--ui-350))')}
                                 >
                                     Reset All Delays
                                 </button>
@@ -983,13 +983,13 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                 {/* ── Footer ───────────────────────────────────────────────── */}
                 <div
                     className="flex items-center justify-between px-5 shrink-0"
-                    style={{ height: 52, background: '#0b0b14', borderTop: '1px solid #1a1a28' }}
+                    style={{ height: 52, background: 'rgb(var(--ui-950))', borderTop: '1px solid rgb(var(--ui-800))' }}
                 >
-                    <div className="flex items-center gap-3 text-xs" style={{ color: '#5a5a7a' }}>
+                    <div className="flex items-center gap-3 text-xs" style={{ color: 'rgb(var(--ui-400))' }}>
                         <span>Active:</span>
                         <span
                             className="font-bold px-2.5 py-1 rounded-lg"
-                            style={{ background: '#13131e', border: '1px solid #1e1e2e', color: '#c0c0d8' }}
+                            style={{ background: 'rgb(var(--ui-900))', border: '1px solid rgb(var(--ui-750))', color: 'rgb(var(--ui-150))' }}
                         >
                             {activeTab === 'text'
                                 ? getTextAnimation(selectedElement?.textAnimation)?.label || 'None'
@@ -1007,9 +1007,9 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                                 }
                             }}
                             className="px-4 py-1.5 rounded-xl text-xs transition"
-                            style={{ color: '#6a6a8a' }}
-                            onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = '#c0c0d8'; (e.currentTarget as HTMLElement).style.background = '#1a1a28'; }}
-                            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = '#6a6a8a'; (e.currentTarget as HTMLElement).style.background = 'transparent'; }}
+                            style={{ color: 'rgb(var(--ui-350))' }}
+                            onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.color = 'rgb(var(--ui-150))'; (e.currentTarget as HTMLElement).style.background = 'rgb(var(--ui-800))'; }}
+                            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.color = 'rgb(var(--ui-350))'; (e.currentTarget as HTMLElement).style.background = 'transparent'; }}
                         >
                             Remove
                         </button>

@@ -54,7 +54,7 @@ export const BuilderPage: React.FC<BuilderPageProps> = ({ projectId }) => {
 
     if (status === 'loading') {
         return (
-            <div className="h-screen bg-[#1e1e26] flex flex-col items-center justify-center gap-3 text-gray-400">
+            <div className="h-screen bg-ui-750 flex flex-col items-center justify-center gap-3 text-gray-400">
                 <Loader2 size={24} className="animate-spin" />
                 <span className="text-sm">Opening banner...</span>
             </div>
@@ -63,7 +63,7 @@ export const BuilderPage: React.FC<BuilderPageProps> = ({ projectId }) => {
 
     if (status === 'error') {
         return (
-            <div className="h-screen bg-[#1e1e26] flex flex-col items-center justify-center gap-3 text-center">
+            <div className="h-screen bg-ui-750 flex flex-col items-center justify-center gap-3 text-center">
                 <AlertTriangle size={26} className="text-amber-400" />
                 <h2 className="text-lg font-semibold text-gray-100">Could not open this banner</h2>
                 <p className="text-sm text-gray-400">It may have been deleted, or the storage is unreachable.</p>

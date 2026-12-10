@@ -159,7 +159,7 @@ export const ImagesPage: React.FC = () => {
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             placeholder="Search images..."
-                            className="w-full pl-9 pr-3 py-2 text-sm bg-[#15151c] border border-[#2a2a35] rounded-md text-gray-100 focus:border-red-500 focus:outline-none"
+                            className="w-full pl-9 pr-3 py-2 text-sm bg-ui-850 border border-ui-600 rounded-md text-gray-100 focus:border-red-500 focus:outline-none"
                         />
                     </div>
                     <button
@@ -167,7 +167,7 @@ export const ImagesPage: React.FC = () => {
                         className={`px-3 py-1.5 rounded-full text-xs font-medium transition ${
                             onlyLinked
                                 ? 'bg-red-600 text-white'
-                                : 'bg-[#15151c] text-gray-400 border border-[#2a2a35] hover:text-gray-200'
+                                : 'bg-ui-850 text-gray-400 border border-ui-600 hover:text-gray-200'
                         }`}
                     >
                         Used by a banner
@@ -175,7 +175,7 @@ export const ImagesPage: React.FC = () => {
                 </div>
 
                 {uploadProgress !== null && (
-                    <div className="mt-4 h-1.5 w-full bg-[#232330] rounded-full overflow-hidden">
+                    <div className="mt-4 h-1.5 w-full bg-ui-700 rounded-full overflow-hidden">
                         <div className="h-full bg-red-600 transition-all" style={{ width: `${uploadProgress}%` }} />
                     </div>
                 )}
@@ -196,9 +196,9 @@ export const ImagesPage: React.FC = () => {
                             return (
                                 <div
                                     key={asset.id}
-                                    className="group bg-[#15151c] border border-[#2a2a35] rounded-xl overflow-hidden hover:border-red-500/60 transition flex flex-col"
+                                    className="group bg-ui-850 border border-ui-600 rounded-xl overflow-hidden hover:border-red-500/60 transition flex flex-col"
                                 >
-                                    <div className="aspect-square bg-[#121217] relative flex items-center justify-center">
+                                    <div className="aspect-square bg-ui-900 relative flex items-center justify-center">
                                         {isVideo ? (
                                             <video src={asset.downloadUrl} muted playsInline className="w-full h-full object-cover" />
                                         ) : (
@@ -216,7 +216,7 @@ export const ImagesPage: React.FC = () => {
                                             </p>
                                             <p className="text-[10px] text-gray-500">{formatRelativeTime(asset.createdAt)}</p>
                                         </div>
-                                        <div className="flex items-center gap-1 mt-2 pt-2 border-t border-white/5">
+                                        <div className="flex items-center gap-1 mt-2 pt-2 border-t border-overlay/5">
                                             {bannerName ? (
                                                 <button
                                                     onClick={() => navigate(`/banners/${asset.projectId}`)}
@@ -232,7 +232,7 @@ export const ImagesPage: React.FC = () => {
                                             <div className="flex-1" />
                                             <button
                                                 onClick={() => handleCopyUrl(asset)}
-                                                className="p-1 text-gray-400 hover:text-white hover:bg-white/10 rounded"
+                                                className="p-1 text-gray-400 hover:text-gray-50 hover:bg-overlay/10 rounded"
                                                 title="Copy image URL"
                                             >
                                                 <Copy size={12} />

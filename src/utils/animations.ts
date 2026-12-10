@@ -316,7 +316,8 @@ const PUFF_POS: Record<string, [number, number]> = {
 Object.entries(PUFF_POS).forEach(([pos, [dx, dy]]) => {
     const key = pos === 'center' ? 'puff-in-center' : `puff-in-${pos}`;
     register(key, `Puff In (${pos})`, 'Puff & Slit', (b, d, delay) =>
-        enterFrom(b, d, delay, { scaleX: 2.2, scaleY: 2.2, opacity: 0, x: b.x + dx, y: b.y + dy }, { mid: { scaleX: 0.9, scaleY: 0.9 }, midAt: 0.5 }), { type: 'in' });
+        // Puffs in out of a soft blur, like Animista's puff-in (blur 4px -> 0).
+        enterFrom(b, d, delay, { scaleX: 2.2, scaleY: 2.2, opacity: 0, blur: 4, x: b.x + dx, y: b.y + dy }, { mid: { scaleX: 0.9, scaleY: 0.9, blur: 1 }, midAt: 0.5, extraEnd: { blur: 0 } }), { type: 'in' });
 });
 register('slit-in-vertical', 'Slit In Vertical', 'Puff & Slit', (b, d, delay) =>
     enterFrom(b, d, delay, { rotation: b.rotation - 90, scaleX: 0.3, scaleY: 0.3, opacity: 0 }, { mid: { rotation: b.rotation + 15 } }), { type: 'in' });
@@ -622,7 +623,7 @@ Object.entries(DIRS).forEach(([dir, [dx, dy]]) => {
         exitTo(b, d, delay, { scaleX: 0, scaleY: 0, opacity: 0, x: b.x + dx, y: b.y + dy }, { mid: { scaleX: 1.1, scaleY: 1.1 }, midAt: 0.5 }), { type: 'out' });
 });
 register('puff-out-center', 'Puff & Dissolve Out', 'Exit & Scale Out', (b, d, delay) =>
-    exitTo(b, d, delay, { scaleX: 2.2, scaleY: 2.2, opacity: 0 }), { type: 'out' });
+    exitTo(b, d, delay, { scaleX: 2.2, scaleY: 2.2, opacity: 0, blur: 4 }), { type: 'out' });
 register('shrink-out-vertical', 'Shrink Out (Vertical)', 'Exit & Scale Out', (b, d, delay) =>
     exitTo(b, d, delay, { scaleY: 0, opacity: 0 }), { type: 'out' });
 register('shrink-out-horizontal', 'Shrink Out (Horizontal)', 'Exit & Scale Out', (b, d, delay) =>

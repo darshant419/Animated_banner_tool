@@ -1,6 +1,21 @@
 const allowedTags = new Set([
-  'A', 'B', 'BR', 'DIV', 'EM', 'FONT', 'I', 'P', 'SPAN', 'STRONG', 'SUB', 'SUP', 'U',
+  'A', 'B', 'BR', 'DIV', 'EM', 'FONT', 'I', 'LI', 'OL', 'P', 'SPAN', 'STRONG', 'SUB', 'SUP', 'U', 'UL',
 ]);
+
+/**
+ * Lists carry their look inline so the canvas (where the app's CSS reset
+ * removes list bullets), the editor and the exported banner all match.
+ */
+export const LIST_INDENT = '1.25em';
+
+/**
+ * Bullet / number colour of a list, kept apart from the text colour: lists
+ * carry it as the `--marker-color` custom property, and a `li::marker` rule
+ * (index.css for the app, bannerPackage for the export) paints the markers
+ * with it. Unset = the text colour.
+ */
+export const MARKER_COLOR_PROPERTY = '--marker-color';
+const isSafeColor = (value: string) => /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(value);
 
 const isSafeLink = (href: string): boolean =>
   /^(https?:|mailto:|tel:|\/|#)/i.test(href.trim());
@@ -24,6 +39,11 @@ const copySafeStyles = (source: HTMLElement, target: HTMLElement) => {
       target.style[property] = value;
     }
   });
+
+  if (['UL', 'OL', 'LI'].includes(source.tagName)) {
+    const marker = source.style.getPropertyValue(MARKER_COLOR_PROPERTY).trim();
+    if (marker && isSafeColor(marker)) target.style.setProperty(MARKER_COLOR_PROPERTY, marker);
+  }
 };
 
 const appendSanitizedNode = (source: Node, target: Node) => {
@@ -40,7 +60,13 @@ const appendSanitizedNode = (source: Node, target: Node) => {
   }
 
   const element = document.createElement(source.tagName === 'FONT' ? 'span' : source.tagName.toLowerCase());
-  if (source.tagName === 'P' || source.tagName === 'DIV') element.style.margin = '0';
+  if (source.tagName === 'P' || source.tagName === 'DIV' || source.tagName === 'LI') element.style.margin = '0';
+  if (source.tagName === 'UL' || source.tagName === 'OL') {
+    element.style.margin = '0';
+    element.style.paddingLeft = LIST_INDENT;
+    element.style.listStyleType = source.tagName === 'UL' ? 'disc' : 'decimal';
+    element.style.listStylePosition = 'outside';
+  }
   if (source.tagName === 'A') {
     const href = source.getAttribute('href') || '';
     if (isSafeLink(href)) {

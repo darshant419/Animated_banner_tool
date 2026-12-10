@@ -2,6 +2,7 @@ import React from 'react';
 import { Layout, Home, Images, LayoutTemplate, FolderOpen } from 'lucide-react';
 import { navigate } from '../../router/hashRouter';
 import { FirebaseStatusBanner } from './FirebaseStatusBanner';
+import { ThemeToggle } from '../../theme/ThemeToggle';
 
 interface DashboardShellProps {
     /** Current route path, used to highlight the active nav item. */
@@ -28,9 +29,9 @@ const isActive = (activePath: string, itemPath: string): boolean => {
  */
 export const DashboardShell: React.FC<DashboardShellProps> = ({ activePath, children }) => {
     return (
-        <div className="min-h-screen bg-[#1e1e26] text-gray-100 flex flex-col">
+        <div className="min-h-screen bg-ui-750 text-gray-100 flex flex-col">
             <FirebaseStatusBanner />
-            <header className="h-14 bg-[#0e0e14]/95 backdrop-blur-xl border-b border-white/[0.06] flex items-center px-3 sm:px-4 gap-2 sm:gap-4 shrink-0 sticky top-0 z-40">
+            <header className="h-14 bg-ui-925/95 backdrop-blur-xl border-b border-overlay/[0.06] flex items-center px-3 sm:px-4 gap-2 sm:gap-4 shrink-0 sticky top-0 z-40">
                 <button
                     onClick={() => navigate('/')}
                     className="flex items-center gap-2.5 shrink-0"
@@ -40,12 +41,12 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({ activePath, chil
                         <Layout size={18} />
                     </div>
                     <div className="text-left hidden md:block">
-                        <div className="font-bold text-white leading-none">Banner Studio</div>
+                        <div className="font-bold text-gray-50 leading-none">Banner Studio</div>
                         <div className="text-[10px] text-gray-400 mt-0.5">Animated HTML5 builder</div>
                     </div>
                 </button>
 
-                <nav className="flex items-center gap-1 min-w-0 overflow-x-auto p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]" style={{ scrollbarWidth: 'none' }}>
+                <nav className="flex items-center gap-1 min-w-0 overflow-x-auto p-1 rounded-xl bg-overlay/[0.03] border border-overlay/[0.06]" style={{ scrollbarWidth: 'none' }}>
                     {NAV_ITEMS.map((item) => {
                         const Icon = item.icon;
                         const active = isActive(activePath, item.path);
@@ -56,7 +57,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({ activePath, chil
                                 className={`shrink-0 flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium transition ${
                                     active
                                         ? 'bg-red-600 text-white shadow-[0_2px_10px_rgba(220,38,38,0.35)]'
-                                        : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
+                                        : 'text-gray-300 hover:bg-overlay/[0.06] hover:text-gray-50'
                                 }`}
                                 title={item.label}
                             >
@@ -68,7 +69,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({ activePath, chil
                 </nav>
 
                 <div className="flex-1" />
-
+                <ThemeToggle />
             </header>
 
             <main className="flex-1 min-h-0">{children}</main>

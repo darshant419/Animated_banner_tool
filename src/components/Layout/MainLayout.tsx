@@ -11,6 +11,7 @@ import { AssetsPanel } from '../AssetsPanel/AssetsPanel';
 import { LayersPanel } from '../LayersPanel/LayersPanel';
 import { Timeline } from '../Timeline/Timeline';
 import { AnimationDialog, type AnimationStudioTab } from '../AnimationDialog/AnimationDialog';
+import { ImageCropHost } from '../ImageCrop/ImageCropDialog';
 import { ProjectsModal } from '../Projects/ProjectsModal';
 import type { AppMode } from '../ModeSelect/ModeSelect';
 import { uploadProjectThumbnail } from '../../services/storageService';
@@ -20,6 +21,7 @@ import { SaveTemplateDialog, type SaveTemplateValues } from '../Templates/SaveTe
 import { EditorHeader } from './EditorHeader';
 import { useMediaQuery, BREAKPOINTS } from '../../hooks/useMediaQuery';
 import { useProjectAutosave } from '../../hooks/useProjectAutosave';
+import { navigate } from '../../router/hashRouter';
 
 type MainLayoutProps = {
     mode: AppMode;
@@ -141,6 +143,14 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
         } else {
             alert('Could not save the banner. Auto-save will keep retrying — check your connection.');
         }
+    };
+
+    /** Saves first so the preview page shows the latest edits of every size. */
+    const handleOpenPreview = async () => {
+        const id = useDesignStore.getState().projectId;
+        if (!id) return;
+        await saveNow({ thumbnail: 'skip' });
+        navigate(`/banners/${id}/preview`);
     };
 
     /** Stores the current design (all sizes + images) in the template library. */
@@ -267,7 +277,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
         null;
 
     return (
-        <div className="flex flex-col h-screen overflow-hidden bg-[#0a0a0f]">
+        <div className="flex flex-col h-screen overflow-hidden bg-ui-950">
             <EditorHeader
                 mode={mode}
                 onChangeMode={onChangeMode}
@@ -277,6 +287,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                 onSaveTemplate={() => setShowTemplateDialog(true)}
                 templateSaved={templateSaved}
                 onOpenCampaign={() => setShowCampaign(true)}
+                onOpenPreview={handleOpenPreview}
                 propertiesToggle={isXl ? undefined : { open: propsOpen, onToggle: () => setPropsOpen((v) => !v) }}
             />
 
@@ -284,7 +295,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                 drawers on narrower ones so the canvas always keeps its space. */}
             <div className="flex flex-1 overflow-hidden relative">
                 <Toolbar activeTool={activeTool} onToolChange={setActiveTool} />
-                <div className="flex-1 flex flex-col min-w-0 bg-[#1a1a21]">
+                <div className="flex-1 flex flex-col min-w-0 bg-ui-800">
                     <div className="flex-1 flex min-h-0 relative">
                         {sidePanel && (isLg ? sidePanel : (
                             <>
@@ -318,13 +329,13 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
             {/* Multi-size campaign modal */}
             {showCampaign && (
                 <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/40" onClick={() => setShowCampaign(false)}>
-                    <div className="bg-[#15151c] rounded-xl shadow-2xl w-full max-w-[560px] sm:max-w-[720px] mx-2 sm:mx-0 max-h-[85vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-between px-5 py-4 border-b border-[#2a2a35]">
+                    <div className="bg-ui-850 rounded-xl shadow-2xl w-full max-w-[560px] sm:max-w-[720px] mx-2 sm:mx-0 max-h-[85vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-between px-5 py-4 border-b border-ui-600">
                             <div>
                                 <h3 className="font-bold text-gray-50">Multi-size campaign</h3>
                                 <p className="text-xs text-gray-400 mt-0.5">Generate all sizes from your current design</p>
                             </div>
-                            <button onClick={() => setShowCampaign(false)} className="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
+                            <button onClick={() => setShowCampaign(false)} className="text-gray-400 hover:text-gray-50 text-xl leading-none">&times;</button>
                         </div>
                         <div className="p-5 overflow-auto">
                             <div className="flex items-center justify-between mb-3">
@@ -348,14 +359,14 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                                     return (
                                         <label
                                             key={p.label}
-                                            className={`flex items-center gap-2.5 border rounded-lg px-3 py-2.5 cursor-pointer transition ${checked ? 'border-red-500 bg-red-500/10' : 'border-[#2a2a35] hover:border-red-500/40'}`}
+                                            className={`flex items-center gap-2.5 border rounded-lg px-3 py-2.5 cursor-pointer transition ${checked ? 'border-red-500 bg-red-500/10' : 'border-ui-600 hover:border-red-500/40'}`}
                                         >
                                             <input
                                                 type="checkbox"
                                                 checked={checked}
                                                 disabled={exists}
                                                 onChange={() => toggleCampaignSize(p.label)}
-                                                className="rounded border-[#33333f] text-red-500 focus:ring-red-500"
+                                                className="rounded border-ui-550 text-red-500 focus:ring-red-500"
                                             />
                                             <span className="flex-1">
                                                 <span className="block text-sm font-medium text-gray-100">{p.label}</span>
@@ -367,8 +378,8 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                                 })}
                             </div>
                         </div>
-                        <div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-[#2a2a35]">
-                            <button onClick={() => setShowCampaign(false)} className="px-3 py-1.5 text-sm text-gray-400 hover:bg-[#26262f] rounded-md">Cancel</button>
+                        <div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-ui-600">
+                            <button onClick={() => setShowCampaign(false)} className="px-3 py-1.5 text-sm text-gray-400 hover:bg-ui-650 rounded-md">Cancel</button>
                             <button
                                 onClick={generateCampaign}
                                 disabled={campaignSelection.size === 0}
@@ -402,6 +413,9 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                 onClose={() => setShowTemplateDialog(false)}
                 onSubmit={handleSaveAsTemplate}
             />
+
+            {/* Image crop dialog (opened from Properties or by double-clicking an image) */}
+            <ImageCropHost />
 
         </div>
     );

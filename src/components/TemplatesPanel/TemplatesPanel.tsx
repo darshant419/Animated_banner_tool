@@ -13,7 +13,7 @@ const TemplateThumb: React.FC<{ width: number; height: number; accent: string; a
  const isiPct = 35;
  return (
  <div
- className="rounded-md overflow-hidden relative border border-white/10 shadow-sm shrink-0"
+ className="rounded-md overflow-hidden relative border border-overlay/10 shadow-sm shrink-0"
  style={{ width, height: h, background: 'linear-gradient(135deg, #e2e8f0, #f8fafc)' }}
  >
  <div className="absolute inset-0 flex items-center justify-center" style={{ top: 0, height: `${100 - isiPct}%` }}>
@@ -28,7 +28,7 @@ const TemplateThumb: React.FC<{ width: number; height: number; accent: string; a
  <span className="truncate">ISI scroll area</span>
  </div>
  {animated && (
- <span className="absolute top-1 right-1 bg-[#15151c]/90 rounded px-1 py-0.5 flex items-center gap-0.5 text-[7px] font-semibold text-red-500 shadow-sm">
+ <span className="absolute top-1 right-1 bg-ui-850/90 rounded px-1 py-0.5 flex items-center gap-0.5 text-[7px] font-semibold text-red-500 shadow-sm">
  <Film size={8} /> ANIM
  </span>
  )}
@@ -46,11 +46,12 @@ export const TemplatesPanel: React.FC = () => {
 
  const handleLoadTemplate = (template: typeof BANNER_TEMPLATES[0]) => {
  loadTemplate(template.elements, template.width, template.height, template.totalDuration);
+ if (template.loop === false) useDesignStore.getState().setLoop(false);
  };
 
  return (
- <div className="w-80 bg-[#15151c] border-r border-[#2a2a35] flex flex-col h-full z-10">
- <div className="p-4 border-b border-[#232330]">
+ <div className="w-80 bg-ui-850 border-r border-ui-600 flex flex-col h-full z-10">
+ <div className="p-4 border-b border-ui-700">
  <div className="flex items-center gap-2 mb-3">
  <LayoutTemplate size={16} className="text-red-500" />
  <h2 className="text-sm font-semibold text-gray-100">Template Gallery</h2>
@@ -62,7 +63,7 @@ export const TemplatesPanel: React.FC = () => {
  onClick={() => setCategory(cat)}
  className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition ${category === cat
  ? 'bg-red-600 text-white shadow-sm'
- : 'bg-[#1e1e26] text-gray-400 '
+ : 'bg-ui-750 text-gray-400 '
  }`}
  >
  {cat}
@@ -77,7 +78,7 @@ export const TemplatesPanel: React.FC = () => {
  <button
  key={template.id}
  onClick={() => handleLoadTemplate(template)}
- className="p-3 bg-[#15151c] rounded-xl border border-[#2a2a35] transition-all group flex gap-3 items-center text-left"
+ className="p-3 bg-ui-850 rounded-xl border border-ui-600 transition-all group flex gap-3 items-center text-left"
  >
  <TemplateThumb
  width={template.width}
@@ -87,12 +88,12 @@ export const TemplatesPanel: React.FC = () => {
  />
  <div className="flex-1 min-w-0">
  <h3 className="text-[13px] font-semibold text-gray-50 leading-tight">{template.name}</h3>
- <p className="text-[11px] text-gray-400 mt-0.5">{template.width} × {template.height}px · {template.totalDuration}s {template.mode === 'animated' ? 'loop' : 'static'}</p>
+ <p className="text-[11px] text-gray-400 mt-0.5">{template.width} × {template.height}px · {template.totalDuration}s {template.mode !== 'animated' ? 'static' : template.loop === false ? 'plays once' : 'loop'}</p>
  <span className={`inline-block mt-1.5 text-[9px] px-1.5 py-0.5 rounded font-semibold ${template.mode === 'animated' ? 'bg-red-500/10 text-red-500' : 'bg-emerald-50 text-emerald-700'}`}>
  {template.mode === 'animated' ? 'Animated' : 'Static'}
  </span>
  </div>
- <div className="bg-[#15151c] p-1.5 rounded-full shadow-sm text-red-500 opacity-0 group- transition-opacity shrink-0">
+ <div className="bg-ui-850 p-1.5 rounded-full shadow-sm text-red-500 opacity-0 group- transition-opacity shrink-0">
  <CheckCircle size={16} />
  </div>
  </button>

@@ -550,6 +550,60 @@ const appendEndHide = (el: DesignElement, frames: AnimationKeyframe[], totalDura
     return out.sort((a, b) => a.time - b.time);
 };
 
+/**
+ * Timing of an element's continuous spin (see `DesignElement.spin`): the angle
+ * is 0 until `start`, turns at a constant speed to `degrees` at `end`, then
+ * (with a stop ease) glides on by `stopDegrees` until `stopEnd`. The glide is
+ * a power1.out (quadratic) curve whose starting speed equals the spin speed, so the stop
+ * has no jolt. Angles are signed: negative = anti-clockwise.
+ */
+export interface SpinPlan {
+    start: number;
+    end: number;
+    stopEnd: number;
+    degrees: number;
+    stopDegrees: number;
+}
+
+/** Element types that can spin (the ISI tray and PI strip are HTML overlays). */
+export const canSpin = (el: DesignElement): boolean => el.type !== 'isiScroll' && el.type !== 'piStrip';
+
+export const getSpinPlan = (el: DesignElement, totalDuration?: number): SpinPlan | null => {
+    const spin = el.spin;
+    if (!spin || !canSpin(el)) return null;
+    const turn = Number(spin.turnDuration);
+    if (!Number.isFinite(turn) || turn <= 0) return null;
+    const start = Math.max(0, Number(spin.start) || 0);
+    const bannerEnd = totalDuration && totalDuration > 0 ? totalDuration : undefined;
+    let end = spin.end !== undefined && Number.isFinite(spin.end) ? spin.end : (bannerEnd ?? start + turn * 20);
+    if (bannerEnd !== undefined) end = Math.min(end, bannerEnd);
+    if (end <= start) return null;
+    const sign = spin.direction === 'ccw' ? -1 : 1;
+    const speed = 360 / turn;
+    let stopEase = Math.max(0, Number(spin.stopEase) || 0);
+    if (bannerEnd !== undefined) stopEase = Math.min(stopEase, Math.max(0, bannerEnd - end));
+    return {
+        start,
+        end,
+        stopEnd: end + stopEase,
+        degrees: sign * speed * (end - start),
+        // power1.out starts at twice its average speed: half the distance at
+        // full speed keeps the hand-over seamless.
+        stopDegrees: stopEase > 0 ? sign * speed * stopEase / 2 : 0,
+    };
+};
+
+/** The spin angle (degrees, signed) at time `t`; matches the GSAP / CSS curves. */
+export const spinAngleAt = (plan: SpinPlan, t: number): number => {
+    if (t <= plan.start) return 0;
+    if (t < plan.end) return plan.degrees * (t - plan.start) / (plan.end - plan.start);
+    if (t < plan.stopEnd) {
+        const p = (t - plan.end) / (plan.stopEnd - plan.end);
+        return plan.degrees + plan.stopDegrees * (1 - (1 - p) * (1 - p));
+    }
+    return plan.degrees + plan.stopDegrees;
+};
+
 /** A colored segment describing one animation block's timeframe on the timeline. */
 export interface ElementAnimationSegment {
     id: string;
@@ -658,6 +712,12 @@ export const getElementAnimationSegments = (el: DesignElement, totalDuration?: n
         if (start < totalDuration) {
             segments.push({ id: 'hide', start, end: totalDuration, label: 'Disappear', color: '#e4567d' });
         }
+    }
+
+    // The spin layers on top of everything above, so it never moves them.
+    const spin = getSpinPlan(el, totalDuration);
+    if (spin) {
+        segments.push({ id: 'spin', start: spin.start, end: spin.stopEnd, label: 'Spin', color: '#f59e0b' });
     }
     return segments;
 };

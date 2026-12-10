@@ -5,6 +5,10 @@
     <link rel="icon" type="image/png" href="/src/assets/medtrix_logo_only.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>banner-tool</title>
+    <script>
+      // Apply the saved light/dark theme before the app renders (see src/theme/theme.ts).
+      try { document.documentElement.dataset.theme = localStorage.getItem('banner_tool_theme') === 'light' ? 'light' : 'dark'; } catch (e) { document.documentElement.dataset.theme = 'dark'; }
+    </script>
   </head>
   <body>
     <div id="root"></div>

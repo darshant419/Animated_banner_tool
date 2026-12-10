@@ -35,7 +35,7 @@ const RenameInput = ({ value, onCommit, onCancel }: { value: string; onCommit: (
         if (e.key === 'Enter') onCommit(text);
         if (e.key === 'Escape') onCancel();
       }}
-      className="w-full text-xs border border-red-500 rounded px-1 py-0.5 focus:outline-none bg-[#1a1a21] text-gray-100"
+      className="w-full text-xs border border-red-500 rounded px-1 py-0.5 focus:outline-none bg-ui-800 text-gray-100"
     />
   );
 };
@@ -61,8 +61,8 @@ export const LayersPanel: React.FC = () => {
   const selection = getSelectedIds({ selectedId, selectedIds });
 
   return (
-    <div className="w-72 bg-[#15151c] border-r border-[#2a2a35] flex flex-col h-full z-10">
-      <div className="p-4 border-b border-[#232330] bg-[#1a1a21]/50">
+    <div className="w-72 bg-ui-850 border-r border-ui-600 flex flex-col h-full z-10">
+      <div className="p-4 border-b border-ui-700 bg-ui-800/50">
         <h2 className="text-sm font-semibold text-gray-100">Layers</h2>
         <p className="text-xs text-gray-500 mt-1">{elements.length} layer{elements.length === 1 ? '' : 's'} · click to select (Shift/Ctrl + click for several), use the pencil (or double-click the name) to rename</p>
       </div>

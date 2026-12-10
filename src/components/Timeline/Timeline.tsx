@@ -41,9 +41,9 @@ const MIN_PPS = 20;
 const MAX_PPS = 240;
 
 const ACCENT = '#f26b4b';
-const PANEL_BG = '#101017';
-const TRACK_BG = '#0c0c13';
-const LINE = '#1c1c28';
+const PANEL_BG = 'rgb(var(--ui-925))';
+const TRACK_BG = 'rgb(var(--ui-950))';
+const LINE = 'rgb(var(--ui-750))';
 
 const layerIcon = (type: DesignElement['type'], size = 13) => {
   switch (type) {
@@ -87,7 +87,7 @@ const GroupNameInput = ({ value, onCommit, onCancel }: { value: string; onCommit
         if (e.key === 'Escape') onCancel();
       }}
       className="flex-1 min-w-0 text-[11.5px] rounded px-1 py-0.5 focus:outline-none"
-      style={{ background: '#1a1a26', border: `1px solid ${ACCENT}`, color: '#f0f0f6' }}
+      style={{ background: 'rgb(var(--ui-800))', border: `1px solid ${ACCENT}`, color: 'rgb(var(--ui-50))' }}
     />
   );
 };
@@ -462,6 +462,7 @@ export const Timeline: React.FC = () => {
     else if (segment.id === 'exit') initialValue = el.exitDelay || 0;
     else if (segment.id === 'text') initialValue = el.textAnimationDelay || 0;
 else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
+    else if (segment.id === 'spin') initialValue = el.spin?.start ?? 0;
     else {
       const block = el.animations?.find((b) => b.id === segment.id);
       initialValue = block ? block.start : 0;
@@ -502,6 +503,15 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
         updateElement(elementId, { animationDelay: next });
       } else if (segmentId === 'exit') updateElement(elementId, { exitDelay: next });
       else if (segmentId === 'text') updateElement(elementId, { textAnimationDelay: next });
+      else if (segmentId === 'spin') {
+        // The whole spin slides: its stop time moves with its start.
+        if (el.spin) {
+          const shift = next - el.spin.start;
+          updateElement(elementId, {
+            spin: { ...el.spin, start: next, end: el.spin.end !== undefined ? Math.max(next + 0.1, el.spin.end + shift) : undefined },
+          });
+        }
+      }
       else if (el.animations?.some((b) => b.id === segmentId)) {
         updateElement(elementId, {
           animations: el.animations.map((b) => (b.id === segmentId ? { ...b, start: next } : b)),
@@ -654,15 +664,21 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
   const endX = totalDuration * pps;
 
   const iconBtn = (active = false): React.CSSProperties => ({
-    border: `1px solid ${active ? alpha(ACCENT, 0.45) : '#24243a'}`,
+    border: `1px solid ${active ? alpha(ACCENT, 0.45) : 'rgb(var(--ui-650))'}`,
     background: active ? alpha(ACCENT, 0.12) : 'transparent',
-    color: active ? ACCENT : '#8a8aa0',
+    color: active ? ACCENT : 'rgb(var(--ui-300))',
   });
 
-  /** One coloured block (entrance / exit / loop / timed / text) inside a pill. */
-  const renderSegment = (el: DesignElement, seg: TrackSegment, color: string) => {
+  /**
+   * One coloured block (entrance / exit / loop / timed / text) inside a pill.
+   * `half` puts the block in the top or bottom half of the pill, used when
+   * an entrance and a text effect play at the same time.
+   */
+  const renderSegment = (el: DesignElement, seg: TrackSegment, color: string, half?: 'top' | 'bottom') => {
     const left = seg.start * pps;
-    const width = Math.max(seg.kind === 'text' ? 6 : 24, (seg.end - seg.start) * pps);
+    const width = Math.max(24, (seg.end - seg.start) * pps);
+    const blockTop = half === 'bottom' ? PILL_H / 2 : 0;
+    const blockHeight = half ? PILL_H / 2 : PILL_H;
     const common = {
       title: `${seg.label} · ${seg.start.toFixed(2)}s → ${seg.end.toFixed(2)}s\nDrag to re-time · Double-click for Animation Studio`,
       onPointerDown: seg.id === 'hide' ? undefined : startDragSegment(el, seg, 'move'),
@@ -674,14 +690,62 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
       },
     };
 
-    if (seg.kind === 'text') {
+    if (seg.kind === 'spin') {
+      // A thin strip along the bottom of the pill: the spin plays on top of
+      // the other blocks, so it must not hide them.
       return (
         <div
           key={seg.id + seg.kind}
           {...common}
+          data-spin-segment
           className="absolute cursor-grab active:cursor-grabbing"
-          style={{ left, width, bottom: 3, height: 4, borderRadius: 2, background: seg.color, zIndex: 6, boxShadow: `0 0 6px ${alpha(seg.color, 0.4)}` }}
+          style={{
+            left,
+            width,
+            top: PILL_H - 5,
+            height: 4,
+            borderRadius: 2,
+            background: `repeating-linear-gradient(90deg, ${alpha(seg.color, 0.95)} 0 6px, ${alpha(seg.color, 0.55)} 6px 9px)`,
+            zIndex: 7,
+          }}
         />
+      );
+    }
+
+    if (seg.kind === 'text') {
+      // Drawn like the entrance block, in the text-effect colour.
+      return (
+        <div
+          key={seg.id + seg.kind}
+          {...common}
+          data-text-segment
+          className="absolute flex items-center gap-1 cursor-grab active:cursor-grabbing overflow-hidden"
+          style={{
+            left,
+            width,
+            top: blockTop,
+            height: blockHeight,
+            borderRadius: half ? 4 : 6,
+            background: alpha(seg.color, 0.95),
+            color: '#fff',
+            zIndex: 6,
+            padding: half ? '0 6px 0 3px' : '0 6px 0 2px',
+          }}
+        >
+          {half ? (
+            <Type size={8} className="shrink-0 pointer-events-none" />
+          ) : (
+            <span
+              className="flex items-center justify-center shrink-0 pointer-events-none"
+              style={{ width: 20, height: 18, borderRadius: 4, background: 'rgba(0,0,0,0.22)' }}
+            >
+              <Type size={11} />
+            </span>
+          )}
+          {width > 70 && (
+            <span className={`${half ? 'text-[8px] leading-none' : 'text-[9px]'} font-semibold truncate pointer-events-none`}>{seg.label}</span>
+          )}
+        </div>
       );
     }
 
@@ -721,9 +785,9 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
         style={{
           left,
           width,
-          top: 0,
-          height: PILL_H,
-          borderRadius: 6,
+          top: blockTop,
+          height: blockHeight,
+          borderRadius: half ? 4 : 6,
           background: isEnter ? alpha(color, 0.95) : alpha(color, 0.6),
           color: '#fff',
           zIndex: 5,
@@ -731,7 +795,8 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
           justifyContent: isEnter ? 'flex-start' : 'flex-end',
         }}
       >
-        {isEnter && (
+        {isEnter && half && <LogIn size={8} className="shrink-0 ml-[1px] pointer-events-none" />}
+        {isEnter && !half && (
           <span
             className="flex items-center justify-center shrink-0 pointer-events-none"
             style={{ width: 20, height: 18, borderRadius: 4, background: 'rgba(0,0,0,0.22)' }}
@@ -739,11 +804,13 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
             <LogIn size={11} />
           </span>
         )}
-        {width > 70 && <span className="text-[9px] font-semibold truncate pointer-events-none">{seg.label}</span>}
+        {width > 70 && (
+          <span className={`${half ? 'text-[8px] leading-none' : 'text-[9px]'} font-semibold truncate pointer-events-none`}>{seg.label}</span>
+        )}
         {!isEnter && <LogOut size={11} className="shrink-0 pointer-events-none" />}
         {isEnter && (
           <div
-            className="absolute top-0 right-0 h-full cursor-ew-resize hover:bg-white/25"
+            className="absolute top-0 right-0 h-full cursor-ew-resize hover:bg-overlay/25"
             style={{ width: 6 }}
             onPointerDown={startDragSegment(el, seg, 'resize-end')}
             title="Drag to change the entrance duration"
@@ -768,8 +835,8 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <button
             onClick={() => setCollapsed((v) => !v)}
-            className="flex items-center gap-1 text-[12px] font-semibold rounded px-1 -ml-1 hover:bg-white/5 transition"
-            style={{ color: '#d8d8e6' }}
+            className="flex items-center gap-1 text-[12px] font-semibold rounded px-1 -ml-1 hover:bg-overlay/5 transition"
+            style={{ color: 'rgb(var(--ui-100))' }}
             title={collapsed ? 'Expand timeline' : 'Collapse timeline'}
           >
             <ChevronDown size={13} style={{ transform: collapsed ? 'rotate(-90deg)' : 'none', transition: 'transform 0.15s' }} />
@@ -789,7 +856,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
           {/* Banner duration chip */}
           <label
             className="flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-lg text-[11px]"
-            style={{ background: alpha(ACCENT, 0.12), border: `1px solid ${alpha(ACCENT, 0.35)}`, color: '#f3c2b6' }}
+            style={{ background: alpha(ACCENT, 0.12), border: `1px solid ${alpha(ACCENT, 0.35)}`, color: 'rgb(var(--ui-100))' }}
             title="Banner duration (seconds) — or drag the end marker on the ruler"
           >
             <Timer size={12} style={{ color: ACCENT }} />
@@ -799,9 +866,9 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
               value={totalDuration}
               onChange={(e) => setTotalDuration(Math.max(0.5, parseFloat(e.target.value) || 1))}
               className="w-10 bg-transparent text-[11px] font-semibold font-mono focus:outline-none"
-              style={{ color: '#fff' }}
+              style={{ color: 'rgb(var(--ui-50))' }}
             />
-            <span style={{ color: '#a08078' }}>s</span>
+            <span style={{ color: 'rgb(var(--ui-300))' }}>s</span>
           </label>
         </div>
 
@@ -826,7 +893,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
           >
             <UngroupIcon size={13} />
           </button>
-          <div style={{ width: 1, height: 16, background: '#24243a' }} />
+          <div style={{ width: 1, height: 16, background: 'rgb(var(--ui-650))' }} />
           <button
             onClick={addKeyframeAtPlayhead}
             disabled={!selectedId}
@@ -844,7 +911,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
               ? 'Auto-Keyframe ON: moving or scaling on canvas records keyframes at the playhead'
               : 'Auto-Keyframe OFF: click to record canvas moves as keyframes'}
           >
-            <span className={`w-1.5 h-1.5 rounded-full ${autoKeyframe ? 'animate-pulse' : ''}`} style={{ background: autoKeyframe ? ACCENT : '#5a5a6a' }} />
+            <span className={`w-1.5 h-1.5 rounded-full ${autoKeyframe ? 'animate-pulse' : ''}`} style={{ background: autoKeyframe ? ACCENT : 'rgb(var(--ui-400))' }} />
             {isLgW && 'Auto-key'}
           </button>
           <button
@@ -863,7 +930,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
           >
             <Sparkles size={13} />
           </button>
-          <div style={{ width: 1, height: 16, background: '#24243a' }} />
+          <div style={{ width: 1, height: 16, background: 'rgb(var(--ui-650))' }} />
           <button onClick={() => setLoop(!loop)} className="p-1.5 rounded-md transition" style={iconBtn(loop)} title="Loop playback">
             <Repeat size={13} />
           </button>
@@ -880,8 +947,8 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
           <div className="flex items-center gap-1.5 px-2 shrink-0" style={{ height: RULER_H, borderBottom: `1px solid ${LINE}` }}>
             <button
               onClick={() => scrubTo(0)}
-              className="p-1 rounded transition hover:bg-white/5"
-              style={{ color: '#8a8aa0' }}
+              className="p-1 rounded transition hover:bg-overlay/5"
+              style={{ color: 'rgb(var(--ui-300))' }}
               title="Jump to start (Home)"
             >
               <SkipBack size={13} />
@@ -894,10 +961,10 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
             >
               {isPlaying ? <Pause size={12} fill="#fff" /> : <Play size={12} fill="#fff" />}
             </button>
-            <span ref={timecodeRef} className="ml-1 font-mono text-[11px] font-semibold" style={{ color: '#d8d8e6' }}>
+            <span ref={timecodeRef} className="ml-1 font-mono text-[11px] font-semibold" style={{ color: 'rgb(var(--ui-100))' }}>
               {formatTimecode(displayTime)}
             </span>
-            {isMd && <span className="font-mono text-[10px]" style={{ color: '#55556a' }}>/ {formatTimecode(totalDuration)}</span>}
+            {isMd && <span className="font-mono text-[10px]" style={{ color: 'rgb(var(--ui-400))' }}>/ {formatTimecode(totalDuration)}</span>}
           </div>
 
           <div
@@ -938,7 +1005,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                     className={`flex items-center gap-1.5 pl-1 pr-2 group select-none ${isDragSource ? 'z-30 cursor-grabbing' : 'cursor-pointer'}`}
                     style={{
                       height: ROW_H,
-                      background: groupSelected ? alpha(GROUP_COLOR, 0.14) : isDragSource ? '#1a1a26' : undefined,
+                      background: groupSelected ? alpha(GROUP_COLOR, 0.14) : isDragSource ? 'rgb(var(--ui-800))' : undefined,
                       opacity: allHidden ? 0.45 : 1,
                       transform: dragTransform,
                     }}
@@ -947,15 +1014,15 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                     <button
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => { e.stopPropagation(); toggleCollapsed(row.groupId); }}
-                      className="shrink-0 flex items-center justify-center rounded hover:bg-white/10"
-                      style={{ width: 16, height: 16, color: '#8a8aa0' }}
+                      className="shrink-0 flex items-center justify-center rounded hover:bg-overlay/10"
+                      style={{ width: 16, height: 16, color: 'rgb(var(--ui-300))' }}
                       title={row.collapsed ? 'Expand group' : 'Collapse group'}
                       aria-label={row.collapsed ? 'Expand group' : 'Collapse group'}
                       aria-expanded={!row.collapsed}
                     >
                       {row.collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                     </button>
-                    <span className="shrink-0 flex items-center justify-center" style={{ width: 16, color: groupSelected ? '#e6e6f2' : '#8a8aa0' }}>
+                    <span className="shrink-0 flex items-center justify-center" style={{ width: 16, color: groupSelected ? 'rgb(var(--ui-75))' : 'rgb(var(--ui-300))' }}>
                       <GroupIcon size={13} />
                     </span>
                     {renamingGroup === row.groupId ? (
@@ -965,7 +1032,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                         onCancel={() => setRenamingGroup(null)}
                       />
                     ) : (
-                      <span className="text-[11.5px] font-medium truncate flex-1" style={{ color: groupSelected ? '#f0f0f6' : '#c8c8d6' }}>
+                      <span className="text-[11.5px] font-medium truncate flex-1" style={{ color: groupSelected ? 'rgb(var(--ui-50))' : 'rgb(var(--ui-150))' }}>
                         {row.name}
                       </span>
                     )}
@@ -974,7 +1041,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => { e.stopPropagation(); ungroup(row.groupId); }}
                       className="shrink-0 opacity-0 group-hover:opacity-100 transition"
-                      style={{ color: '#8a8aa0' }}
+                      style={{ color: 'rgb(var(--ui-300))' }}
                       title="Ungroup"
                     >
                       <UngroupIcon size={12} />
@@ -983,7 +1050,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => { e.stopPropagation(); toggleGroupVisibility(row); }}
                       className={`shrink-0 transition ${allHidden ? '' : 'opacity-0 group-hover:opacity-100'}`}
-                      style={{ color: '#8a8aa0' }}
+                      style={{ color: 'rgb(var(--ui-300))' }}
                       title={allHidden ? 'Show group' : 'Hide group'}
                     >
                       {allHidden ? <EyeOff size={12} /> : <Eye size={12} />}
@@ -992,7 +1059,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => { e.stopPropagation(); toggleGroupLock(row); }}
                       className={`shrink-0 transition ${allLocked ? '' : 'opacity-0 group-hover:opacity-100'}`}
-                      style={{ color: '#8a8aa0' }}
+                      style={{ color: 'rgb(var(--ui-300))' }}
                       title={allLocked ? 'Unlock group' : 'Lock group'}
                     >
                       {allLocked ? <Lock size={11} /> : <Unlock size={11} />}
@@ -1020,15 +1087,15 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                     paddingLeft: row.groupId ? 12 + GROUP_INDENT : 12,
                     background: inSelectedGroup
                       ? alpha(GROUP_COLOR, 0.08)
-                      : isSelected ? alpha(color, 0.12) : isDragSource ? '#1a1a26' : undefined,
+                      : isSelected ? alpha(color, 0.12) : isDragSource ? 'rgb(var(--ui-800))' : undefined,
                     opacity: hidden ? 0.45 : 1,
                     transform: dragTransform,
                   }}
                 >
-                  <span className="shrink-0 flex items-center justify-center" style={{ width: 16, color: isSelected ? color : '#8a8aa0' }}>
+                  <span className="shrink-0 flex items-center justify-center" style={{ width: 16, color: isSelected ? color : 'rgb(var(--ui-300))' }}>
                     {layerIcon(el.type)}
                   </span>
-                  <span className="text-[11.5px] truncate flex-1" style={{ color: isSelected ? '#f0f0f6' : '#b4b4c4' }}>
+                  <span className="text-[11.5px] truncate flex-1" style={{ color: isSelected ? 'rgb(var(--ui-50))' : 'rgb(var(--ui-200))' }}>
                     {elementLabel(el)}
                   </span>
                   {el.textAnimation && <Type size={10} className="shrink-0" style={{ color: '#f5b942' }} />}
@@ -1036,7 +1103,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                   <button
                     onClick={(e) => { e.stopPropagation(); toggleVisibility(el.id); }}
                     className={`shrink-0 transition ${hidden ? '' : 'opacity-0 group-hover:opacity-100'}`}
-                    style={{ color: '#8a8aa0' }}
+                    style={{ color: 'rgb(var(--ui-300))' }}
                     title={hidden ? 'Show layer' : 'Hide layer'}
                   >
                     {hidden ? <EyeOff size={12} /> : <Eye size={12} />}
@@ -1044,7 +1111,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                   <button
                     onClick={(e) => { e.stopPropagation(); toggleLock(el.id); }}
                     className={`shrink-0 transition ${el.locked ? '' : 'opacity-0 group-hover:opacity-100'}`}
-                    style={{ color: '#8a8aa0' }}
+                    style={{ color: 'rgb(var(--ui-300))' }}
                     title={el.locked ? 'Unlock layer' : 'Lock layer'}
                   >
                     {el.locked ? <Lock size={11} /> : <Unlock size={11} />}
@@ -1052,7 +1119,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                   <button
                     onClick={(e) => { e.stopPropagation(); removeElement(el.id); }}
                     className="shrink-0 opacity-0 group-hover:opacity-100 transition hover:!text-[#e4567d]"
-                    style={{ color: '#6a6a80' }}
+                    style={{ color: 'rgb(var(--ui-350))' }}
                     title="Delete layer"
                   >
                     <Trash2 size={11} />
@@ -1062,7 +1129,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
             })}
 
             {rows.length === 0 && (
-              <div className="p-6 text-[11px] text-center" style={{ color: '#55556a' }}>
+              <div className="p-6 text-[11px] text-center" style={{ color: 'rgb(var(--ui-400))' }}>
                 Add elements to start animating
               </div>
             )}
@@ -1105,7 +1172,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                     style={{
                       left: t.time * pps,
                       height: t.isMajor ? 8 : 4,
-                      borderLeft: `1px solid ${t.time > totalDuration ? '#2a2a36' : t.isMajor ? '#4a4a5e' : '#30303e'}`,
+                      borderLeft: `1px solid ${t.time > totalDuration ? 'rgb(var(--ui-600))' : t.isMajor ? 'rgb(var(--ui-450))' : 'rgb(var(--ui-550))'}`,
                     }}
                   >
                     {t.label && (
@@ -1116,7 +1183,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                           left: 0,
                           transform: 'translateX(-50%)',
                           fontSize: 10,
-                          color: t.time > totalDuration ? '#3c3c4c' : '#8a8aa0',
+                          color: t.time > totalDuration ? 'rgb(var(--ui-500))' : 'rgb(var(--ui-300))',
                         }}
                       >
                         {t.label}
@@ -1135,7 +1202,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                   onPointerDown={startEndMarker}
                   title={`Banner end · ${totalDuration}s — drag to change the duration`}
                 >
-                  <div className="absolute" style={{ left: 4, top: 4, bottom: 0, width: 2, borderRadius: 1, background: '#d8d8e6' }} />
+                  <div className="absolute" style={{ left: 4, top: 4, bottom: 0, width: 2, borderRadius: 1, background: 'rgb(var(--ui-100))' }} />
                 </div>
               </div>
 
@@ -1186,7 +1253,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                             borderRadius: 4,
                             background: alpha(GROUP_COLOR, groupSelected ? 0.32 : 0.2),
                             boxShadow: groupSelected ? `inset 0 0 0 1.5px ${alpha(GROUP_COLOR, 0.85)}` : `inset 0 0 0 1px ${alpha(GROUP_COLOR, 0.3)}`,
-                            color: '#e6e6f2',
+                            color: 'rgb(var(--ui-75))',
                           }}
                           title={`${row.name} · ${start.toFixed(2)}s → ${end.toFixed(2)}s
 Drag to move every layer in this group in time · Double-click to animate the group`}
@@ -1222,6 +1289,12 @@ Drag to move every layer in this group in time · Double-click to animate the gr
                   const manualKfs = el.anim?.keyframes || [];
                   const lifeLeft = m.lifeStart * pps;
                   const lifeWidth = Math.max(8, (m.lifeEnd - m.lifeStart) * pps);
+                  // Entrance and text effect drawn on top of each other share
+                  // the pill: entrance on top, text effect below (in pixels,
+                  // since short blocks are drawn at least 24px wide).
+                  const blockEndPx = (seg: TrackSegment) => seg.start * pps + Math.max(24, (seg.end - seg.start) * pps);
+                  const textOverlapsEnter = !!m.enter && !!m.text
+                    && m.text.start * pps < blockEndPx(m.enter) && m.enter.start * pps < blockEndPx(m.text);
 
                   return (
                     <div
@@ -1261,9 +1334,10 @@ Drag to move every layer in this group in time · Double-click to animate the gr
                         />
 
                         {m.middles.map((seg) => renderSegment(el, seg, m.color))}
-                        {m.enter && renderSegment(el, m.enter, m.color)}
+                        {m.enter && renderSegment(el, m.enter, m.color, textOverlapsEnter ? 'top' : undefined)}
                         {m.exit && renderSegment(el, m.exit, m.color)}
-                        {m.text && renderSegment(el, m.text, m.color)}
+                        {m.text && renderSegment(el, m.text, m.color, textOverlapsEnter ? 'bottom' : undefined)}
+                        {m.spin && renderSegment(el, m.spin, m.color)}
 
                         {/* Manual keyframes */}
                         {manualKfs.map((kf) => {
@@ -1309,14 +1383,14 @@ Drag to move every layer in this group in time · Double-click to animate the gr
               {/* Past the banner end: greyed over the rows */}
               <div
                 className="absolute bottom-0 pointer-events-none z-20"
-                style={{ top: RULER_H, left: endX, right: 0, background: 'rgba(0,0,0,0.28)', borderLeft: '1px solid #3a3a4a' }}
+                style={{ top: RULER_H, left: endX, right: 0, background: 'rgba(0,0,0,0.28)', borderLeft: '1px solid rgb(var(--ui-500))' }}
               />
 
               {/* ── Playhead ── */}
               <div
                 ref={needleRef}
                 className="absolute top-0 bottom-0 pointer-events-none z-40 will-change-transform"
-                style={{ width: 1, background: '#f0f0f6', transform: `translateX(${displayTime * pps}px)` }}
+                style={{ width: 1, background: 'rgb(var(--ui-50))', transform: `translateX(${displayTime * pps}px)` }}
               >
                 <div
                   className="absolute top-0 bottom-0 cursor-ew-resize touch-none pointer-events-auto"
@@ -1334,7 +1408,7 @@ Drag to move every layer in this group in time · Double-click to animate the gr
                     transform: 'translateX(-50%)',
                     width: 11,
                     height: 14,
-                    background: '#f0f0f6',
+                    background: 'rgb(var(--ui-50))',
                     clipPath: 'polygon(0 0, 100% 0, 100% 65%, 50% 100%, 0 65%)',
                     borderRadius: 2,
                   }}
@@ -1361,30 +1435,30 @@ Drag to move every layer in this group in time · Double-click to animate the gr
           {/* Zoom — floating bottom-right like TheBrief */}
           <div
             className="absolute bottom-3 right-4 z-50 flex items-center gap-1 px-1.5 py-1 rounded-lg"
-            style={{ background: '#16161f', border: '1px solid #26263a', boxShadow: '0 4px 14px rgba(0,0,0,0.45)' }}
+            style={{ background: 'rgb(var(--ui-850))', border: '1px solid rgb(var(--ui-650))', boxShadow: '0 4px 14px rgba(0,0,0,0.45)' }}
           >
             <button
               onClick={() => setPps((p) => Math.max(MIN_PPS, p - 20))}
               disabled={pps <= MIN_PPS}
-              className="p-1 rounded transition disabled:opacity-30 hover:bg-white/5"
-              style={{ color: '#a0a0b4' }}
+              className="p-1 rounded transition disabled:opacity-30 hover:bg-overlay/5"
+              style={{ color: 'rgb(var(--ui-250))' }}
               title="Zoom out"
             >
               <Minus size={12} />
             </button>
-            <span className="text-[11px] font-mono w-10 text-center" style={{ color: '#d8d8e6' }}>
+            <span className="text-[11px] font-mono w-10 text-center" style={{ color: 'rgb(var(--ui-100))' }}>
               {Math.round((pps / DEFAULT_PPS) * 100)}%
             </span>
             <button
               onClick={() => setPps((p) => Math.min(MAX_PPS, p + 20))}
               disabled={pps >= MAX_PPS}
-              className="p-1 rounded transition disabled:opacity-30 hover:bg-white/5"
-              style={{ color: '#a0a0b4' }}
+              className="p-1 rounded transition disabled:opacity-30 hover:bg-overlay/5"
+              style={{ color: 'rgb(var(--ui-250))' }}
               title="Zoom in"
             >
               <Plus size={12} />
             </button>
-            <button onClick={handleFitZoom} className="p-1 rounded transition hover:bg-white/5" style={{ color: '#a0a0b4' }} title="Fit banner to view">
+            <button onClick={handleFitZoom} className="p-1 rounded transition hover:bg-overlay/5" style={{ color: 'rgb(var(--ui-250))' }} title="Fit banner to view">
               <Maximize2 size={11} />
             </button>
           </div>

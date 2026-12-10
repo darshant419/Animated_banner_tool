@@ -10,9 +10,21 @@ import {
 import { buildMainJs, buildTextAnimationEvents, buildWordAnimationEvent } from './bannerExport';
 
 describe('textAnimations', () => {
-    it('ships the 16 Moving Letters effects with unique ids', () => {
-        expect(TEXT_ANIMATIONS).toHaveLength(16);
-        expect(new Set(TEXT_ANIMATIONS.map((e) => e.id)).size).toBe(16);
+    it('ships the 16 Moving Letters effects plus Out Now Letters with unique ids', () => {
+        expect(TEXT_ANIMATIONS).toHaveLength(17);
+        expect(new Set(TEXT_ANIMATIONS.map((e) => e.id)).size).toBe(17);
+    });
+
+    it('Out Now Letters slams every letter in, one after another', () => {
+        const fx = getTextAnimation('ml15l')!;
+        expect(fx.unit).toBe('letters');
+        const out = buildTextAnimationExport({ id: 'el1', effect: fx, contentHtml: 'OUT NOW' });
+        // 6 letters (space is not animated), each with its own increasing delay.
+        const delays = [...out.html.matchAll(/animation-delay: (\d+)ms/g)].map((m) => Number(m[1]));
+        expect(delays).toEqual([0, 400, 800, 1200, 1600, 2000]);
+        // No overlap: the next letter starts only when the previous one has landed.
+        expect(fx.stagger(1, 6) - fx.stagger(0, 6)).toBeGreaterThanOrEqual(fx.duration);
+        expect(out.css.join(' ')).toContain('scale(14)');
     });
 
     it('splits plain text into escaped letter units, keeping spaces', () => {

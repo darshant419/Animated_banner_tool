@@ -74,12 +74,12 @@ export const TextAnimationPanel: React.FC<TextAnimationPanelProps> = ({ element,
 
     if (!isText) {
         return (
-            <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center px-8" style={{ background: '#0c0c15' }}>
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center px-8" style={{ background: 'rgb(var(--ui-950))' }}>
                 <div className="w-12 h-12 rounded-xl flex items-center justify-center" style={{ background: `${ACCENT}15`, border: `1px solid ${ACCENT}30` }}>
                     <Type size={20} style={{ color: ACCENT }} />
                 </div>
-                <p className="text-sm font-semibold" style={{ color: '#c0c0d8' }}>Select a text layer</p>
-                <p className="text-xs max-w-xs" style={{ color: '#5a5a7a' }}>
+                <p className="text-sm font-semibold" style={{ color: 'rgb(var(--ui-150))' }}>Select a text layer</p>
+                <p className="text-xs max-w-xs" style={{ color: 'rgb(var(--ui-400))' }}>
                     Text animations split a text layer into letters or words and animate each one. Select a text element on the canvas to use them.
                 </p>
             </div>
@@ -92,20 +92,20 @@ export const TextAnimationPanel: React.FC<TextAnimationPanelProps> = ({ element,
     return (
         <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-y-auto md:overflow-visible">
             {/* Left: effect gallery */}
-            <div className="flex-1 flex flex-col min-w-0 min-h-[320px] md:min-h-0 md:border-r border-[#1a1a28]">
-                <div className="px-4 py-3 shrink-0" style={{ background: '#0b0b14', borderBottom: '1px solid #1a1a28' }}>
+            <div className="flex-1 flex flex-col min-w-0 min-h-[320px] md:min-h-0 md:border-r border-ui-800">
+                <div className="px-4 py-3 shrink-0" style={{ background: 'rgb(var(--ui-950))', borderBottom: '1px solid rgb(var(--ui-800))' }}>
                     <div className="relative">
-                        <Search size={13} className="absolute" style={{ left: 10, top: '50%', transform: 'translateY(-50%)', color: '#4a4a6a' }} />
+                        <Search size={13} className="absolute" style={{ left: 10, top: '50%', transform: 'translateY(-50%)', color: 'rgb(var(--ui-450))' }} />
                         <input
                             type="text"
                             placeholder="Search text animations…"
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
                             className="w-full text-xs focus:outline-none"
-                            style={{ background: '#13131e', border: '1px solid #222232', borderRadius: 8, padding: '7px 32px', color: '#c0c0d8' }}
+                            style={{ background: 'rgb(var(--ui-900))', border: '1px solid rgb(var(--ui-700))', borderRadius: 8, padding: '7px 32px', color: 'rgb(var(--ui-150))' }}
                         />
                         {query && (
-                            <button onClick={() => setQuery('')} className="absolute" style={{ right: 10, top: '50%', transform: 'translateY(-50%)', color: '#5a5a7a' }}>
+                            <button onClick={() => setQuery('')} className="absolute" style={{ right: 10, top: '50%', transform: 'translateY(-50%)', color: 'rgb(var(--ui-400))' }}>
                                 <X size={13} />
                             </button>
                         )}
@@ -114,7 +114,7 @@ export const TextAnimationPanel: React.FC<TextAnimationPanelProps> = ({ element,
 
                 <div
                     className="flex-1 p-3 overflow-y-auto"
-                    style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 8, alignContent: 'start', background: '#0c0c15' }}
+                    style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 8, alignContent: 'start', background: 'rgb(var(--ui-950))' }}
                 >
                     <button
                         onClick={() => onChange({ textAnimation: undefined })}
@@ -123,15 +123,15 @@ export const TextAnimationPanel: React.FC<TextAnimationPanelProps> = ({ element,
                             height: 104,
                             padding: '10px 12px',
                             borderRadius: 10,
-                            background: !current ? '#1a1a28' : '#11111a',
-                            border: `1px solid ${!current ? '#2e2e40' : '#1e1e2c'}`,
+                            background: !current ? 'rgb(var(--ui-800))' : 'rgb(var(--ui-925))',
+                            border: `1px solid ${!current ? 'rgb(var(--ui-550))' : 'rgb(var(--ui-750))'}`,
                         }}
                     >
                         <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold" style={{ color: '#a0a0b8' }}>None</span>
+                            <span className="text-xs font-bold" style={{ color: 'rgb(var(--ui-250))' }}>None</span>
                             {!current && <Check size={13} style={{ color: ACCENT }} />}
                         </div>
-                        <span className="text-[10px] mt-1" style={{ color: '#4a4a62' }}>No letter / word effect</span>
+                        <span className="text-[10px] mt-1" style={{ color: 'rgb(var(--ui-450))' }}>No letter / word effect</span>
                     </button>
 
                     {effects.map((effect) => {
@@ -146,17 +146,17 @@ export const TextAnimationPanel: React.FC<TextAnimationPanelProps> = ({ element,
                                     height: 104,
                                     padding: '8px 10px',
                                     borderRadius: 10,
-                                    background: selected ? `${ACCENT}12` : '#11111a',
-                                    border: `1px solid ${selected ? ACCENT + '60' : '#1e1e2c'}`,
+                                    background: selected ? `${ACCENT}12` : 'rgb(var(--ui-925))',
+                                    border: `1px solid ${selected ? ACCENT + '60' : 'rgb(var(--ui-750))'}`,
                                     boxShadow: selected ? `0 0 12px ${ACCENT}18` : 'none',
                                 }}
                             >
-                                <EffectPreview effect={effect} sample={sample} color={selected ? '#ffe1a0' : '#d8d8ea'} />
+                                <EffectPreview effect={effect} sample={sample} color={selected ? '#ffe1a0' : 'rgb(var(--ui-75))'} />
                                 <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[11px] font-semibold truncate" style={{ color: selected ? ACCENT : '#a0a0b8' }}>
+                                    <span className="text-[11px] font-semibold truncate" style={{ color: selected ? ACCENT : 'rgb(var(--ui-250))' }}>
                                         {String(TEXT_ANIMATIONS.indexOf(effect) + 1).padStart(2, '0')} · {effect.label}
                                     </span>
-                                    <span className="text-[9px] uppercase shrink-0" style={{ color: '#4a4a62' }}>{effect.unit}</span>
+                                    <span className="text-[9px] uppercase shrink-0" style={{ color: 'rgb(var(--ui-450))' }}>{effect.unit}</span>
                                 </div>
                             </button>
                         );
@@ -165,21 +165,21 @@ export const TextAnimationPanel: React.FC<TextAnimationPanelProps> = ({ element,
             </div>
 
             {/* Right: settings */}
-            <div className="shrink-0 flex flex-col gap-4 p-4 md:overflow-y-auto w-full md:w-[250px] border-t md:border-t-0 border-[#1a1a28]" style={{ background: '#0b0b14' }}>
+            <div className="shrink-0 flex flex-col gap-4 p-4 md:overflow-y-auto w-full md:w-[250px] border-t md:border-t-0 border-ui-800" style={{ background: 'rgb(var(--ui-950))' }}>
                 <div>
-                    <p className="text-[10px] uppercase font-semibold tracking-wider mb-2" style={{ color: '#5a5a7a' }}>Text effect</p>
-                    <p className="text-sm font-bold" style={{ color: current ? ACCENT : '#6a6a8a' }}>
+                    <p className="text-[10px] uppercase font-semibold tracking-wider mb-2" style={{ color: 'rgb(var(--ui-400))' }}>Text effect</p>
+                    <p className="text-sm font-bold" style={{ color: current ? ACCENT : 'rgb(var(--ui-350))' }}>
                         {TEXT_ANIMATIONS.find((e) => e.id === current)?.label || 'None'}
                     </p>
-                    <p className="text-[11px] mt-1" style={{ color: '#5a5a7a' }}>
+                    <p className="text-[11px] mt-1" style={{ color: 'rgb(var(--ui-400))' }}>
                         {TEXT_ANIMATIONS.find((e) => e.id === current)?.description || 'Pick an effect from the gallery.'}
                     </p>
                 </div>
 
                 <div>
                     <div className="flex justify-between mb-1">
-                        <label className="text-[11px]" style={{ color: '#9090b0' }} title="Seconds from the banner start before the text effect begins">Start delay</label>
-                        <span className="text-[11px]" style={{ color: '#c0c0d8' }}>{delay.toFixed(1)}s</span>
+                        <label className="text-[11px]" style={{ color: 'rgb(var(--ui-300))' }} title="Seconds from the banner start before the text effect begins">Start delay</label>
+                        <span className="text-[11px]" style={{ color: 'rgb(var(--ui-150))' }}>{delay.toFixed(1)}s</span>
                     </div>
                     <input
                         type="range"
@@ -196,8 +196,8 @@ export const TextAnimationPanel: React.FC<TextAnimationPanelProps> = ({ element,
 
                 <div>
                     <div className="flex justify-between mb-1">
-                        <label className="text-[11px]" style={{ color: '#9090b0' }} title="Playback speed (1× = original Moving Letters timing)">Speed</label>
-                        <span className="text-[11px]" style={{ color: '#c0c0d8' }}>{speed.toFixed(2)}×</span>
+                        <label className="text-[11px]" style={{ color: 'rgb(var(--ui-300))' }} title="Playback speed (1× = original Moving Letters timing)">Speed</label>
+                        <span className="text-[11px]" style={{ color: 'rgb(var(--ui-150))' }}>{speed.toFixed(2)}×</span>
                     </div>
                     <input
                         type="range"
@@ -212,7 +212,7 @@ export const TextAnimationPanel: React.FC<TextAnimationPanelProps> = ({ element,
                     />
                 </div>
 
-                <p className="text-[10px] leading-relaxed" style={{ color: '#4a4a6a' }}>
+                <p className="text-[10px] leading-relaxed" style={{ color: 'rgb(var(--ui-450))' }}>
                     Effects run on the banner timeline. Scrub or play it to preview on the canvas. They also work with the layer's normal entrance / exit animations. Based on Moving Letters by Tobias Ahlin.
                 </p>
             </div>

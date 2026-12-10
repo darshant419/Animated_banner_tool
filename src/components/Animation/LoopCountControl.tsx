@@ -22,9 +22,9 @@ export const LoopCountControl: React.FC<LoopCountControlProps> = ({ value, onCha
     const forever = plays === 0;
 
     const chip = (active: boolean): React.CSSProperties => ({
-        background: active ? `${accent}22` : '#1a1a24',
-        border: `1px solid ${active ? accent + '70' : '#2a2a38'}`,
-        color: active ? accent : '#9ca3af',
+        background: active ? `${accent}22` : 'rgb(var(--ui-800))',
+        border: `1px solid ${active ? accent + '70' : 'rgb(var(--ui-600))'}`,
+        color: active ? accent : 'rgb(var(--ui-250))',
     });
 
     return (
@@ -67,7 +67,7 @@ export const LoopCountControl: React.FC<LoopCountControlProps> = ({ value, onCha
                         const n = getLoopPlays(Number(raw));
                         onChange(n > 0 ? Math.min(999, n) : undefined);
                     }}
-                    className="w-16 border border-[#2a2a35] rounded px-2 py-1 text-xs focus:outline-none bg-[#1a1a21] text-gray-100 font-mono"
+                    className="w-16 border border-ui-600 rounded px-2 py-1 text-xs focus:outline-none bg-ui-800 text-gray-100 font-mono"
                     title="Custom number of plays (leave empty to loop forever)"
                 />
                 <span className="text-[10px] text-gray-500">

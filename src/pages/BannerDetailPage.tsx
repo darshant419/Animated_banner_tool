@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     ArrowLeft,
+    ChevronRight,
     Bookmark,
     Copy,
     Download,
@@ -14,6 +15,7 @@ import {
     Trash2,
     Film,
     Clock,
+    MonitorPlay,
 } from 'lucide-react';
 import { DashboardShell } from '../components/Shell/DashboardShell';
 import { SaveTemplateDialog, type SaveTemplateValues } from '../components/Templates/SaveTemplateDialog';
@@ -29,6 +31,7 @@ import { subscribeToAssets, type FirebaseAsset } from '../services/assetService'
 import { buildBannerPackage, buildPreviewHtml, zipBannerPackage } from '../utils/bannerPackage';
 import { buildClickTagPlan, collectLinkSources, isSafeLinkUrl, linkKey, normalizeLinkUrl } from '../utils/bannerExport';
 import { navigate } from '../router/hashRouter';
+import { UNASSIGNED, UNASSIGNED_KEY, bannerTypeLabel, brandLabel } from '../services/projectFolders';
 import { formatDateTime } from '../utils/format';
 
 interface BannerDetailPageProps {
@@ -347,12 +350,30 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
     return (
         <DashboardShell activePath="/banners">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 py-6 sm:py-8">
-                <button
-                    onClick={() => navigate('/banners')}
-                    className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-white transition"
-                >
-                    <ArrowLeft size={13} /> All banners
-                </button>
+                {/* Where this project lives: banner type › client › branded / unbranded */}
+                <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-xs text-gray-400 flex-wrap" data-breadcrumb>
+                    <button onClick={() => navigate('/banners')} className="flex items-center gap-1.5 hover:text-gray-50 transition">
+                        <ArrowLeft size={13} /> All banners
+                    </button>
+                    {[
+                        { label: bannerTypeLabel(project.mode), route: `/banners?type=${project.mode}` },
+                        {
+                            label: project.client || UNASSIGNED,
+                            route: `/banners?type=${project.mode}&client=${encodeURIComponent(project.client || UNASSIGNED_KEY)}`,
+                        },
+                        ...(project.client
+                            ? [{
+                                label: brandLabel(project.brandType),
+                                route: `/banners?type=${project.mode}&client=${encodeURIComponent(project.client)}&brand=${project.brandType || UNASSIGNED_KEY}`,
+                            }]
+                            : []),
+                    ].map((crumb) => (
+                        <React.Fragment key={crumb.route}>
+                            <ChevronRight size={12} className="text-gray-600" />
+                            <button onClick={() => navigate(crumb.route)} className="hover:text-gray-50 transition">{crumb.label}</button>
+                        </React.Fragment>
+                    ))}
+                </nav>
 
                 <div className="mt-3 flex items-start justify-between gap-4 flex-wrap">
                     <div>
@@ -389,29 +410,36 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                             <PenSquare size={13} /> Open in editor
                         </button>
                         <button
+                            onClick={() => navigate(`/banners/${project.id}/preview`)}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-ui-600 text-gray-300 hover:border-red-500/60 hover:text-gray-50 transition"
+                            data-open-preview
+                        >
+                            <MonitorPlay size={13} /> Preview all sizes
+                        </button>
+                        <button
                             onClick={() => setShowTemplateDialog(true)}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-[#2a2a35] text-gray-300 hover:border-red-500/60 hover:text-white transition"
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-ui-600 text-gray-300 hover:border-red-500/60 hover:text-gray-50 transition"
                         >
                             <Bookmark size={13} /> Save as template
                         </button>
                         <button
                             onClick={handleDownloadHtml}
                             disabled={downloading}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-[#2a2a35] text-gray-300 hover:border-red-500/60 hover:text-white transition disabled:opacity-40"
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-ui-600 text-gray-300 hover:border-red-500/60 hover:text-gray-50 transition disabled:opacity-40"
                         >
                             {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Download HTML
                         </button>
                         <button
                             onClick={handleDuplicate}
                             disabled={actionLoading}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-[#2a2a35] text-gray-300 hover:border-red-500/60 hover:text-white transition disabled:opacity-40"
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-ui-600 text-gray-300 hover:border-red-500/60 hover:text-gray-50 transition disabled:opacity-40"
                         >
                             <Copy size={13} /> Duplicate
                         </button>
                         <button
                             onClick={handleDelete}
                             disabled={actionLoading}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-[#2a2a35] text-gray-300 hover:border-red-500/60 hover:text-red-400 transition disabled:opacity-40"
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-ui-600 text-gray-300 hover:border-red-500/60 hover:text-red-400 transition disabled:opacity-40"
                         >
                             <Trash2 size={13} /> Delete
                         </button>
@@ -421,7 +449,7 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                 <div className="mt-7 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-6">
 
                     {/* Live preview built from the exported banner package */}
-                    <div className="bg-[#15151c] border border-[#2a2a35] rounded-xl p-5 flex flex-col">
+                    <div className="bg-ui-850 border border-ui-600 rounded-xl p-5 flex flex-col">
                         <div className="flex items-center justify-between mb-4">
                             <div className="flex items-center gap-2">
                                 <Film size={15} className="text-red-500" />
@@ -431,20 +459,20 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                             <div className="flex items-center gap-2">
                                 <button
                                     onClick={() => buildPreview(project)}
-                                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] text-gray-300 border border-[#2a2a35] hover:text-white hover:border-red-500/60 transition"
+                                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] text-gray-300 border border-ui-600 hover:text-gray-50 hover:border-red-500/60 transition"
                                 >
                                     <RefreshCw size={11} className={previewLoading ? 'animate-spin' : ''} /> Replay
                                 </button>
                                 <button
                                     onClick={() => navigate(`/builder/${project.id}`)}
-                                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] text-gray-300 border border-[#2a2a35] hover:text-white hover:border-red-500/60 transition"
+                                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] text-gray-300 border border-ui-600 hover:text-gray-50 hover:border-red-500/60 transition"
                                 >
                                     <ExternalLink size={11} /> Edit
                                 </button>
                             </div>
                         </div>
 
-                        <div className="flex-1 flex items-center justify-center bg-[#121217] border border-[#232330] rounded-lg p-4 overflow-auto">
+                        <div className="flex-1 flex items-center justify-center bg-ui-900 border border-ui-700 rounded-lg p-4 overflow-auto">
                             {previewHtml ? (
                                 <div
                                     className="relative overflow-hidden rounded-md bg-white shadow-lg"
@@ -479,7 +507,7 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
 
                     <div className="space-y-6">
                         {/* Details */}
-                        <div className="bg-[#15151c] border border-[#2a2a35] rounded-xl p-5">
+                        <div className="bg-ui-850 border border-ui-600 rounded-xl p-5">
                             <h2 className="text-sm font-semibold text-gray-100">Banner details</h2>
                             <dl className="mt-3 space-y-2 text-[12px]">
                                 {[
@@ -500,7 +528,7 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                         </div>
 
                         {/* Sizes */}
-                        <div className="bg-[#15151c] border border-[#2a2a35] rounded-xl p-5">
+                        <div className="bg-ui-850 border border-ui-600 rounded-xl p-5">
                             <div className="flex items-center gap-2">
                                 <Layers size={14} className="text-red-500" />
                                 <h2 className="text-sm font-semibold text-gray-100">Sizes in this banner</h2>
@@ -509,7 +537,7 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                                 {project.artboards.map((board) => (
                                     <li
                                         key={board.id}
-                                        className="flex items-center justify-between px-3 py-2 bg-[#1a1a21] border border-[#232330] rounded-lg text-[12px]"
+                                        className="flex items-center justify-between px-3 py-2 bg-ui-800 border border-ui-700 rounded-lg text-[12px]"
                                     >
                                         <span className="text-gray-200 truncate">{board.label}</span>
                                         <span className="text-gray-500 shrink-0 ml-3">
@@ -524,7 +552,7 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                         </div>
 
                         {/* Click tags & links on every size */}
-                        <div className="bg-[#15151c] border border-[#2a2a35] rounded-xl p-5">
+                        <div className="bg-ui-850 border border-ui-600 rounded-xl p-5">
                             <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2">
                                     <Link2 size={14} className="text-red-500" />
@@ -542,7 +570,7 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                                     {bannerClickTags.map((clickTag) => (
                                         <li
                                             key={`${clickTag.boardId}:${clickTag.elementId}:${clickTag.slot}`}
-                                            className="px-3 py-2 bg-[#1a1a21] border border-[#232330] rounded-lg text-[12px]"
+                                            className="px-3 py-2 bg-ui-800 border border-ui-700 rounded-lg text-[12px]"
                                         >
                                             <div className="flex items-center gap-1.5 min-w-0">
                                                 <Link2 size={11} className="text-emerald-400 shrink-0" />
@@ -568,7 +596,7 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                         </div>
 
                         {/* Images belonging to this banner */}
-                        <div className="bg-[#15151c] border border-[#2a2a35] rounded-xl p-5">
+                        <div className="bg-ui-850 border border-ui-600 rounded-xl p-5">
                             <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2">
                                     <ImageIcon size={14} className="text-red-500" />
@@ -589,7 +617,7 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                                             href={image.url}
                                             target="_blank"
                                             rel="noreferrer"
-                                            className="group relative aspect-square rounded-lg overflow-hidden border border-[#232330] bg-[#121217]"
+                                            className="group relative aspect-square rounded-lg overflow-hidden border border-ui-700 bg-ui-900"
                                             title={`${image.name}${image.fromLibrary ? ' (asset library)' : ''}`}
                                         >
                                             <img src={image.url} alt={image.name} className="w-full h-full object-cover" loading="lazy" />

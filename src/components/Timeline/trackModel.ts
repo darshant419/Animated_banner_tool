@@ -29,7 +29,7 @@ export const TYPE_COLORS: Record<DesignElement['type'], string> = {
 };
 
 export interface TrackSegment extends ElementAnimationSegment {
-    kind: 'enter' | 'exit' | 'loop' | 'block' | 'text';
+    kind: 'enter' | 'exit' | 'loop' | 'block' | 'text' | 'spin';
     /** Loop segments: number of plays (0 = forever). */
     plays?: number;
 }
@@ -43,6 +43,8 @@ export interface TrackModel {
     exit?: TrackSegment;
     middles: TrackSegment[];
     text?: TrackSegment;
+    /** Continuous spin layered on top of the other animations (thin strip along the pill). */
+    spin?: TrackSegment;
     /** Seconds added to manual keyframe times when drawn (they chain after the entrance). */
     keyframeOffset: number;
 }
@@ -58,6 +60,7 @@ export const buildTrackModel = (el: DesignElement, totalDuration: number): Track
 
     let enter: TrackSegment | undefined;
     let exit: TrackSegment | undefined;
+    let spin: TrackSegment | undefined;
     const middles: TrackSegment[] = [];
 
     const isLoopPreset = el.animationLoop === true || (!!el.animation && isAnimistaLoop(el.animation));
@@ -67,6 +70,8 @@ export const buildTrackModel = (el: DesignElement, totalDuration: number): Track
             enter = { ...seg, kind: 'enter' };
         } else if (seg.id === 'exit' || seg.id === 'hide') {
             exit = { ...seg, kind: 'exit' };
+        } else if (seg.id === 'spin') {
+            spin = { ...seg, kind: 'spin' };
         } else if (seg.id === 'main' || seg.id === 'loop') {
             if (isLoopPreset && seg.end > seg.start) {
                 // A loop preset repeats N times (or until the banner ends).
@@ -96,9 +101,10 @@ export const buildTrackModel = (el: DesignElement, totalDuration: number): Track
     }
 
     const starts = [enter?.start, text?.start].filter((v): v is number => v !== undefined);
-    // Before its entrance a layer is hidden, so the pill starts there; without
-    // an entrance it is on screen from the first frame.
-    const lifeStart = enter ? Math.min(...starts) : 0;
+    // Before its entrance (or its text effect, which reveals the text) a
+    // layer is hidden, so the pill starts there; without either it is on
+    // screen from the first frame.
+    const lifeStart = starts.length ? Math.min(...starts) : 0;
     const lifeEnd = exit ? exit.end : totalDuration;
 
     return {
@@ -109,6 +115,7 @@ export const buildTrackModel = (el: DesignElement, totalDuration: number): Track
         exit,
         middles,
         text,
+        spin,
         keyframeOffset: getKeyframeOffset(el),
     };
 };

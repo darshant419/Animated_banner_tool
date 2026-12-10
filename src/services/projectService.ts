@@ -8,15 +8,21 @@ import {
     query,
     orderBy,
     serverTimestamp,
+    deleteField,
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from './firebase';
 import { removeUndefinedValues } from './firestoreUtils';
 import type { Artboard, DesignElement } from '../store/designStore';
+import { isBrandType, normalizeClientName, type BrandType, type ProjectFolder } from './projectFolders';
 
 export interface FirebaseProject {
     id: string;
     name: string;
     mode: 'emr' | 'animated';
+    /** Client folder, e.g. "Orserdu" (see projectFolders). Unset = Unassigned. */
+    client?: string;
+    /** Branded / unbranded folder inside the client. Unset = Unassigned. */
+    brandType?: BrandType;
     thumbnailUrl?: string;
     canvasWidth: number;
     canvasHeight: number;
@@ -44,8 +50,14 @@ export interface FirebaseProject {
 
 export type ProjectSummary = Pick<
     FirebaseProject,
-    'id' | 'name' | 'mode' | 'thumbnailUrl' | 'canvasWidth' | 'canvasHeight' | 'updatedAt' | 'createdAt'
+    'id' | 'name' | 'mode' | 'client' | 'brandType' | 'thumbnailUrl' | 'canvasWidth' | 'canvasHeight' | 'updatedAt' | 'createdAt'
 >;
+
+/** The folder fields of a stored project, cleaned up (bad values are dropped). */
+const readFolder = (data: { client?: unknown; brandType?: unknown }): ProjectFolder => ({
+    client: typeof data.client === 'string' && normalizeClientName(data.client) ? normalizeClientName(data.client) : undefined,
+    brandType: isBrandType(data.brandType) ? data.brandType : undefined,
+});
 
 const LOCAL_PROJECTS_KEY = 'banner_tool_saved_projects';
 
@@ -62,6 +74,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
                 id: p.id,
                 name: p.name,
                 mode: p.mode,
+                ...readFolder(p),
                 thumbnailUrl: p.thumbnailUrl,
                 canvasWidth: p.canvasWidth,
                 canvasHeight: p.canvasHeight,
@@ -85,6 +98,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
                 id: d.id,
                 name: data.name || 'Untitled Banner',
                 mode: data.mode || 'animated',
+                ...readFolder(data),
                 thumbnailUrl: data.thumbnailUrl,
                 canvasWidth: data.canvasWidth || 300,
                 canvasHeight: data.canvasHeight || 250,
@@ -124,6 +138,7 @@ export async function loadProject(id: string): Promise<FirebaseProject | null> {
             id: snap.id,
             name: data.name || 'Untitled Banner',
             mode: data.mode || 'animated',
+            ...readFolder(data),
             thumbnailUrl: data.thumbnailUrl,
             canvasWidth: data.canvasWidth,
             canvasHeight: data.canvasHeight,
@@ -207,6 +222,35 @@ export async function saveProjectToFirestore(
         console.error('Failed to save project to Firestore:', err);
         throw err;
     }
+}
+
+/**
+ * Moves a project to another client / brand folder. Only the folder fields
+ * change; the design and its version are untouched.
+ */
+export async function moveProjectToFolder(id: string, folder: ProjectFolder): Promise<void> {
+    const client = folder.client ? normalizeClientName(folder.client) : '';
+    const brandType = isBrandType(folder.brandType) ? folder.brandType : undefined;
+
+    if (!isFirebaseConfigured() || !db) {
+        const stored = localStorage.getItem(LOCAL_PROJECTS_KEY);
+        const list: FirebaseProject[] = stored ? JSON.parse(stored) : [];
+        const index = list.findIndex((p) => p.id === id);
+        if (index < 0) throw new Error('Project not found');
+        const next: FirebaseProject = { ...list[index], updatedAt: Date.now() };
+        if (client) next.client = client; else delete next.client;
+        if (brandType) next.brandType = brandType; else delete next.brandType;
+        list[index] = next;
+        localStorage.setItem(LOCAL_PROJECTS_KEY, JSON.stringify(list));
+        return;
+    }
+
+    const projectRef = doc(db, 'projects', id);
+    await setDoc(
+        projectRef,
+        { client: client || deleteField(), brandType: brandType || deleteField(), updatedAt: serverTimestamp() },
+        { merge: true },
+    );
 }
 
 /**

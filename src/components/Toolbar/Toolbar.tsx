@@ -47,7 +47,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ activeTool, onToolChange }) =>
     };
 
     return (
-        <div className="w-16 sm:w-[72px] shrink-0 bg-[#0e0e14] border-r border-white/[0.06] flex flex-col items-center py-3 gap-1 z-10 overflow-y-auto" style={{ scrollbarWidth: 'none' }}>
+        <div className="w-16 sm:w-[72px] shrink-0 bg-ui-925 border-r border-overlay/[0.06] flex flex-col items-center py-3 gap-1 z-10 overflow-y-auto" style={{ scrollbarWidth: 'none' }}>
             <ToolButton
                 icon={<Plus size={16} strokeWidth={2.5} />}
                 label="Insert"
@@ -108,7 +108,7 @@ const ToolButton: React.FC<ToolButtonProps> = ({ icon, label, isActive, round, o
         <span
             className={`w-9 h-9 flex items-center justify-center rounded-xl transition-colors ${isActive
                     ? 'bg-red-500/15 text-red-400'
-                    : 'text-gray-300 group-hover:bg-white/[0.06] group-hover:text-white'
+                    : 'text-gray-300 group-hover:bg-overlay/[0.06] group-hover:text-gray-50'
                 }`}
         >
             {round ? (

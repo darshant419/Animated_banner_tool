@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
+import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AlignCenter, AlignLeft, AlignRight, Link2 } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, Baseline, Bold, Italic, Link2, List, ListOrdered, Subscript, Superscript, Type, Underline } from 'lucide-react';
 import type { DesignElement } from '../../store/designStore';
 import { getElementTransformOffset } from '../../utils/keyframes';
-import { escapeHtml, sanitizeRichText } from '../../utils/richText';
+import { MARKER_COLOR_PROPERTY, escapeHtml, sanitizeRichText } from '../../utils/richText';
+import { getTextShadowCss } from '../../utils/imageEffects';
 
 interface InlineTextEditorProps {
   element: DesignElement;
-  canvasBackground: string;
   canvasOffset: { left: number; top: number };
   canvasWidth: number;
   canvasHeight: number;
@@ -39,7 +39,71 @@ const clearNestedInlineStyle = (root: HTMLElement, style: Partial<CSSStyleDeclar
     }
   });
 };
-const lineHeights = [14, 16, 18, 20, 24, 28, 32];
+const MIN_LINE_HEIGHT = 1;
+const MAX_LINE_HEIGHT = 1000;
+const MAX_TOP_SPACE = 1000;
+
+/** Paragraph tags the rich text keeps (see utils/richText); a list item is a paragraph too. */
+const BLOCK_SELECTOR = 'p, div, li';
+/** Top-level tags that already form their own lines. */
+const isBlock = (node: Node): node is HTMLElement =>
+  node instanceof HTMLElement && ['P', 'DIV', 'UL', 'OL'].includes(node.tagName);
+
+/**
+ * Text typed before the first Enter sits directly in the editor, outside any
+ * paragraph. Wrap such loose runs in <div>s so paragraph styles (line height,
+ * space above, alignment) have an element to live on. Layout is unchanged:
+ * each run already formed its own line(s). The selection is kept.
+ */
+const wrapLooseLines = (editor: HTMLElement, selection: Selection) => {
+  const isLoose = (node: Node) => !isBlock(node) && !(node.nodeType === Node.TEXT_NODE && !node.textContent);
+  if (!Array.from(editor.childNodes).some(isLoose)) return;
+
+  // Moving nodes resets live ranges inside them, so remember the points.
+  // A point on the editor itself is stored as "before child N" because the
+  // editor's child indexes change.
+  const range = selection.rangeCount ? selection.getRangeAt(0) : null;
+  const toPoint = (container: Node, offset: number) => (container === editor
+    ? { node: editor.childNodes[offset] ?? null, offset: -1 }
+    : { node: container as Node | null, offset });
+  const start = range && toPoint(range.startContainer, range.startOffset);
+  const end = range && toPoint(range.endContainer, range.endOffset);
+
+  let run: HTMLDivElement | null = null;
+  Array.from(editor.childNodes).forEach((child) => {
+    if (isBlock(child)) { run = null; return; }
+    if (!isLoose(child)) return;
+    if (!run) {
+      run = document.createElement('div');
+      editor.insertBefore(run, child);
+    }
+    run.appendChild(child);
+  });
+
+  if (!start || !end) return;
+  const next = document.createRange();
+  const place = (point: { node: Node | null; offset: number }, edge: 'start' | 'end') => {
+    if (point.node && point.offset >= 0) {
+      if (edge === 'start') next.setStart(point.node, point.offset); else next.setEnd(point.node, point.offset);
+    } else if (point.node) {
+      if (edge === 'start') next.setStartBefore(point.node); else next.setEndBefore(point.node);
+    } else if (edge === 'start') next.setStart(editor, editor.childNodes.length);
+    else next.setEnd(editor, editor.childNodes.length);
+  };
+  place(start, 'start');
+  place(end, 'end');
+  selection.removeAllRanges();
+  selection.addRange(next);
+};
+
+/** The paragraph holding a node, or null when the node is loose in the editor. */
+const closestBlock = (node: Node, editor: HTMLElement): HTMLElement | null => {
+  const element = node instanceof HTMLElement ? node : node.parentElement;
+  const block = element?.closest(BLOCK_SELECTOR) as HTMLElement | null;
+  return block && block !== editor && editor.contains(block) ? block : null;
+};
+
+const formatPx = (value: number) => String(Math.round(value * 10) / 10);
 
 const isSafeLink = (url: string) => /^(https?:|mailto:|tel:|\/|#)/i.test(url.trim());
 
@@ -154,9 +218,122 @@ const selectNodes = (selection: Selection, first: Node, last: Node): Range => {
   return range;
 };
 
+const ToolbarDivider = () => <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-ui-600" />;
+
+interface ToolbarButtonProps {
+  label: string;
+  shortcut?: string;
+  active?: boolean;
+  onMouseDown: (event: MouseEvent<HTMLButtonElement>) => void;
+  onClick: () => void;
+  children: ReactNode;
+}
+
+/** Square icon button; `active` marks a format that is on at the caret. */
+function ToolbarButton({ label, shortcut, active, onMouseDown, onClick, children }: ToolbarButtonProps) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={active === undefined ? undefined : active}
+      title={shortcut ? `${label} (${shortcut})` : label}
+      onMouseDown={onMouseDown}
+      onClick={onClick}
+      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${active
+        ? 'bg-blue-500/15 text-blue-400'
+        : 'text-gray-300 hover:bg-overlay/[0.08] hover:text-gray-50'}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+interface NumberFieldProps {
+  /** Accessible name of the input. */
+  label: string;
+  /** Visible text before the value. */
+  caption?: string;
+  icon?: ReactNode;
+  title: string;
+  value: string;
+  placeholder?: string;
+  min: number;
+  max: number;
+  step: number;
+  /** Remembers the editor selection before focus leaves it. */
+  onSave: () => void;
+  /** Applies the typed value. */
+  onCommit: (raw: string) => void;
+}
+
+/**
+ * Number box with a px suffix. Typing waits for Enter or leaving the field;
+ * ↑ / ↓ apply each step straight away, so the change can be watched.
+ */
+function NumberField({ label, caption, icon, title, value, placeholder, min, max, step, onSave, onCommit }: NumberFieldProps) {
+  /** What the user is typing; null shows the live value. */
+  const [draft, setDraft] = useState<string | null>(null);
+  // Guards against committing twice (Enter, then the blur it causes).
+  const dirtyRef = useRef(false);
+
+  const commit = (raw: string) => {
+    if (!dirtyRef.current) return;
+    dirtyRef.current = false;
+    setDraft(null);
+    onCommit(raw);
+  };
+
+  const stepBy = (steps: number, input: HTMLInputElement) => {
+    const current = parseFloat(input.value || input.placeholder);
+    const base = Number.isFinite(current) ? current : 0;
+    const next = Math.min(Math.max(Math.round((base + steps * step) * 10) / 10, min), max);
+    dirtyRef.current = true;
+    commit(String(next));
+    // Applying focuses the editor; hand focus back for the next press.
+    input.focus();
+  };
+
+  return (
+    <label
+      title={title}
+      className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-ui-600 bg-ui-900 pl-2 pr-1.5 text-gray-400 focus-within:border-blue-500 hover:border-ui-500"
+    >
+      {icon}
+      {caption && <span className="whitespace-nowrap text-[11px] text-gray-400">{caption}</span>}
+      <input
+        type="text"
+        inputMode="decimal"
+        aria-label={label}
+        value={draft ?? value}
+        placeholder={placeholder}
+        className="w-9 bg-transparent text-right text-xs text-gray-100 outline-none placeholder:text-gray-500"
+        onMouseDown={onSave}
+        onFocus={(event) => { onSave(); event.currentTarget.select(); }}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          dirtyRef.current = true;
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commit(event.currentTarget.value);
+            event.currentTarget.focus();
+          } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            // Shift+arrow moves 10 steps at once.
+            const amount = (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 10 : 1);
+            stepBy(amount, event.currentTarget);
+          }
+        }}
+        onBlur={(event) => commit(event.currentTarget.value)}
+      />
+      <span className="text-[11px] text-gray-500">px</span>
+    </label>
+  );
+}
+
 export function InlineTextEditor({
   element,
-  canvasBackground,
   canvasOffset,
   canvasWidth,
   canvasHeight,
@@ -168,11 +345,17 @@ export function InlineTextEditor({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const selectionRef = useRef<Range | null>(null);
   const [activeFormats, setActiveFormats] = useState({ bold: false, italic: false, underline: false, superscript: false, subscript: false });
+  const [activeList, setActiveList] = useState<'ul' | 'ol' | null>(null);
+  /** Bullet / number colour of the list at the caret. */
+  const [bulletColor, setBulletColor] = useState('#000000');
   const [textAlign, setTextAlign] = useState<'left' | 'center' | 'right'>(element.textAlign || 'left');
   const [topSpace, setTopSpace] = useState('0');
+  /** Line height set on the paragraph at the caret, in px ('' = default). */
+  const [lineHeightInput, setLineHeightInput] = useState('');
+  /** The line height the paragraph actually has, shown when none is set. */
+  const [lineHeightActual, setLineHeightActual] = useState('');
   const [textColor, setTextColor] = useState(colorToHex(element.fill || '#000000'));
   const [fontSizeInput, setFontSizeInput] = useState(formatFontSize(element.fontSize || 14));
-  const fontSizeDirtyRef = useRef(false);
   const [toolbarPosition, setToolbarPosition] = useState<{ left: number; top: number } | null>(null);
 
   const saveSelection = () => {
@@ -181,11 +364,20 @@ export function InlineTextEditor({
     const range = selection.getRangeAt(0);
     if (editorRef.current && isRangeWithin(range, editorRef.current)) {
       selectionRef.current = range.cloneRange();
-      const block = (range.startContainer instanceof HTMLElement
-        ? range.startContainer.closest('p, div')
-        : range.startContainer.parentElement?.closest('p, div')) as HTMLElement | null;
-      setTopSpace(block && editorRef.current.contains(block) ? String(Number.parseFloat(block.style.marginTop) || 0) : '0');
     }
+  };
+
+  /** Shows the paragraph settings (line height, space above) of the caret's paragraph. */
+  const readParagraphSettings = (range: Range, editor: HTMLElement) => {
+    const block = closestBlock(range.startContainer, editor);
+    const host = block || getInlineElement(range.startContainer) || editor;
+    const actual = Number.parseFloat(window.getComputedStyle(host).lineHeight);
+    setLineHeightActual(Number.isFinite(actual) ? formatPx(actual) : '');
+    const explicit = block?.style.lineHeight || '';
+    // Only px values are shown as set; anything else (older content) shows
+    // as the default with its real size as the hint.
+    setLineHeightInput(/px$/i.test(explicit) ? formatPx(Number.parseFloat(explicit)) : '');
+    setTopSpace(block ? formatPx(Number.parseFloat(block.style.marginTop) || 0) : '0');
   };
 
   const restoreSelection = () => {
@@ -219,6 +411,13 @@ export function InlineTextEditor({
       superscript: isFormatActive(range, editor, ['SUP'], 'verticalAlign', 'super'),
       subscript: isFormatActive(range, editor, ['SUB'], 'verticalAlign', 'sub'),
     });
+    const list = getInlineElement(range.startContainer)?.closest('ul, ol');
+    const inList = !!list && editor.contains(list);
+    setActiveList(inList ? (list.tagName === 'OL' ? 'ol' : 'ul') : null);
+    if (inList) {
+      const listStyle = window.getComputedStyle(list);
+      setBulletColor(colorToHex(listStyle.getPropertyValue(MARKER_COLOR_PROPERTY).trim() || listStyle.color));
+    }
     const textElement = getInlineElement(range.startContainer) || editor;
     setTextColor(colorToHex(window.getComputedStyle(textElement).color));
     const computedSize = parseFloat(window.getComputedStyle(textElement).fontSize);
@@ -227,25 +426,38 @@ export function InlineTextEditor({
     if (alignment === 'left' || alignment === 'center' || alignment === 'right') {
       setTextAlign(alignment);
     }
+    readParagraphSettings(range, editor);
   };
 
-  const getSelectedBlock = (): HTMLElement | null => {
-    let selection = window.getSelection();
-    if (!selection || selection.rangeCount === 0) return null;
-    let range = selection.getRangeAt(0);
-    const findBlock = (): HTMLElement | null => {
-      const node = range.startContainer;
-      return (node instanceof HTMLElement ? node.closest('p, div') : node.parentElement?.closest('p, div')) as HTMLElement | null;
-    };
-    let block = findBlock();
-    if (!block || block === editorRef.current) {
-      document.execCommand('formatBlock', false, 'p');
-      selection = window.getSelection();
-      if (!selection || selection.rangeCount === 0) return null;
-      range = selection.getRangeAt(0);
-      block = findBlock();
-    }
-    return block && block !== editorRef.current ? block : null;
+  /**
+   * Restores the saved selection and returns every paragraph it touches, so
+   * paragraph settings apply to all selected lines and not only the first.
+   */
+  const getSelectedBlocks = (): HTMLElement[] => {
+    if (!restoreSelection()) return [];
+    const editor = editorRef.current;
+    const selection = window.getSelection();
+    if (!editor || !selection || selection.rangeCount === 0) return [];
+    wrapLooseLines(editor, selection);
+    const range = selection.getRangeAt(0);
+    const first = closestBlock(range.startContainer, editor);
+    return Array.from(editor.querySelectorAll<HTMLElement>(BLOCK_SELECTOR)).filter((block) => {
+      if (block.querySelector(BLOCK_SELECTOR) || !range.intersectsNode(block)) return false;
+      if (range.collapsed || block === first || !block.contains(range.endContainer)) return true;
+      // A selection that ends at the very start of a paragraph (e.g. after a
+      // triple-click) does not include that paragraph.
+      const before = document.createRange();
+      before.setStart(block, 0);
+      before.setEnd(range.endContainer, range.endOffset);
+      return before.toString() !== '';
+    });
+  };
+
+  /** Applies a paragraph style to the selected paragraphs and refreshes the toolbar. */
+  const applyToParagraphs = (apply: (block: HTMLElement) => void) => {
+    getSelectedBlocks().forEach(apply);
+    saveSelection();
+    refreshFormats();
   };
 
   useEffect(() => {
@@ -260,6 +472,8 @@ export function InlineTextEditor({
     selection?.addRange(range);
     selectionRef.current = range.cloneRange();
     refreshFormats();
+    // Runs once, when the editor opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useLayoutEffect(() => {
@@ -390,10 +604,8 @@ export function InlineTextEditor({
     applyInlineStyle({ fontSize: `${size}px` });
   };
 
-  /** Applies the typed font size (if it changed) to the saved selection. */
-  const commitFontSizeInput = (raw: string = fontSizeInput) => {
-    if (!fontSizeDirtyRef.current) return;
-    fontSizeDirtyRef.current = false;
+  /** Applies a typed font size to the saved selection. */
+  const commitFontSize = (raw: string) => {
     const size = parseFloat(raw);
     if (!Number.isFinite(size) || size <= 0) return;
     const clamped = Math.min(Math.max(size, MIN_FONT_SIZE), MAX_FONT_SIZE);
@@ -401,28 +613,62 @@ export function InlineTextEditor({
     applyFontSize(clamped);
   };
 
-  const applyLineHeight = (lineHeight: number) => {
+  /** Any line height in px; an empty field goes back to the text's default. */
+  const commitLineHeight = (raw: string) => {
+    if (!raw.trim()) {
+      applyToParagraphs((block) => { block.style.lineHeight = ''; });
+      return;
+    }
+    const value = parseFloat(raw);
+    if (!Number.isFinite(value) || value <= 0) return;
+    const clamped = formatPx(Math.min(Math.max(value, MIN_LINE_HEIGHT), MAX_LINE_HEIGHT));
+    applyToParagraphs((block) => { block.style.lineHeight = `${clamped}px`; });
+  };
+
+  const commitTopSpace = (raw: string) => {
+    const value = raw.trim() ? parseFloat(raw) : 0;
+    if (!Number.isFinite(value)) return;
+    const clamped = formatPx(Math.min(Math.max(value, 0), MAX_TOP_SPACE));
+    applyToParagraphs((block) => { block.style.marginTop = Number(clamped) ? `${clamped}px` : ''; });
+  };
+
+  /** Sets the bullet / number colour of every list the selection touches. */
+  const applyBulletColor = (color: string) => {
+    setBulletColor(color);
     if (!restoreSelection()) return;
-    const block = getSelectedBlock();
-    if (block) block.style.lineHeight = `${lineHeight}px`;
+    const editor = editorRef.current;
+    const selection = window.getSelection();
+    if (!editor || !selection || selection.rangeCount === 0) return;
+    const range = selection.getRangeAt(0);
+    const lists = new Set<HTMLElement>();
+    const addListOf = (node: Node) => {
+      const list = getInlineElement(node)?.closest('ul, ol') as HTMLElement | null;
+      if (list && editor.contains(list)) lists.add(list);
+    };
+    addListOf(range.startContainer);
+    addListOf(range.endContainer);
+    editor.querySelectorAll<HTMLElement>('ul, ol').forEach((list) => {
+      if (range.intersectsNode(list)) lists.add(list);
+    });
+    lists.forEach((list) => {
+      list.style.setProperty(MARKER_COLOR_PROPERTY, color);
+      // Items coloured before keep no colour of their own.
+      list.querySelectorAll<HTMLElement>('li').forEach((item) => item.style.removeProperty(MARKER_COLOR_PROPERTY));
+    });
     saveSelection();
   };
 
-  const applyTopSpace = (value: string) => {
-    setTopSpace(value);
+  /** Turns the selected paragraphs into a bulleted / numbered list, or back. */
+  const toggleList = (kind: 'ul' | 'ol') => {
     if (!restoreSelection()) return;
-    const block = getSelectedBlock();
-    if (block) block.style.marginTop = `${Math.max(0, Number(value) || 0)}px`;
+    document.execCommand(kind === 'ul' ? 'insertUnorderedList' : 'insertOrderedList');
     saveSelection();
+    refreshFormats();
   };
 
   const applyAlignment = (alignment: 'left' | 'center' | 'right') => {
-    if (!restoreSelection()) return;
-    const block = getSelectedBlock();
-    if (block) block.style.textAlign = alignment;
     setTextAlign(alignment);
-    saveSelection();
-    refreshFormats();
+    applyToParagraphs((block) => { block.style.textAlign = alignment; });
   };
 
   const insertLink = () => {
@@ -482,46 +728,6 @@ export function InlineTextEditor({
     onCommit(sanitizeRichText(editor.innerHTML), editor.innerText);
   };
 
-  const toolbarStyle: CSSProperties = {
-    position: 'fixed',
-    left: toolbarPosition?.left ?? 8,
-    top: toolbarPosition?.top ?? 8,
-    zIndex: 10000,
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-    width: Math.min(Math.max(element.width || 300, 300), 560),
-    padding: '9px 10px',
-    border: '1px solid #dce1e8',
-    borderRadius: 12,
-    background: '#ffffff',
-    color: '#334155',
-    boxShadow: '0 4px 12px rgba(15, 23, 42, 0.12)',
-    font: '12px Arial, sans-serif',
-  };
-
-  const buttonStyle = (active = false): CSSProperties => ({
-    minWidth: 26,
-    height: 28,
-    border: 0,
-    borderRadius: 4,
-    padding: '4px 6px',
-    background: active ? '#e5e7eb' : 'transparent',
-    color: '#334155',
-    cursor: 'pointer',
-  });
-
-  const controlStyle: CSSProperties = {
-    height: 28,
-    border: '1px solid #cbd5e1',
-    borderRadius: 4,
-    padding: '3px 6px',
-    background: '#ffffff',
-    color: '#334155',
-    font: '12px Arial, sans-serif',
-  };
-
   const initialHtml = element.richText || escapeHtml(element.text || '');
   const safeInitialHtml = useMemo(() => ({ __html: sanitizeRichText(initialHtml) }), [initialHtml]);
   const { offsetX, offsetY } = getElementTransformOffset(element);
@@ -553,111 +759,153 @@ export function InlineTextEditor({
         }}
         onClick={onCancel}
       />
-      <div ref={toolbarRef} role="toolbar" aria-label="Rich text formatting toolbar" style={toolbarStyle}>
-        <button type="button" aria-label="Bold" aria-pressed={activeFormats.bold} style={buttonStyle(activeFormats.bold)} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('strong', ['B', 'STRONG'], 'fontWeight', { fontWeight: 'normal' })}>
-          <strong>B</strong>
-        </button>
-        <button type="button" aria-label="Italic" aria-pressed={activeFormats.italic} style={buttonStyle(activeFormats.italic)} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('em', ['I', 'EM'], 'fontStyle', { fontStyle: 'normal' })}>
-          <em>I</em>
-        </button>
-        <button type="button" aria-label="Underline" aria-pressed={activeFormats.underline} style={buttonStyle(activeFormats.underline)} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('u', ['U'], 'textDecoration', { textDecoration: 'none' })}>
-          <u>U</u>
-        </button>
-        <button type="button" aria-label="Insert link" title="Insert link" style={buttonStyle()} onMouseDown={handleToolbarMouseDown} onClick={insertLink}>
-          <Link2 size={14} />
-        </button>
-        <button type="button" aria-label="Superscript" aria-pressed={activeFormats.superscript} title="Superscript" style={buttonStyle(activeFormats.superscript)} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('sup', ['SUP'], 'verticalAlign', { verticalAlign: 'baseline', fontSize: 'inherit' }, 'super')}>
-          x²
-        </button>
-        <button type="button" aria-label="Subscript" aria-pressed={activeFormats.subscript} title="Subscript" style={buttonStyle(activeFormats.subscript)} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('sub', ['SUB'], 'verticalAlign', { verticalAlign: 'baseline', fontSize: 'inherit' }, 'sub')}>
-          x₂
-        </button>
-        <button type="button" aria-label="Align left" aria-pressed={textAlign === 'left'} title="Align left" style={buttonStyle(textAlign === 'left')} onMouseDown={handleToolbarMouseDown} onClick={() => applyAlignment('left')}>
-          <AlignLeft size={14} />
-        </button>
-        <button type="button" aria-label="Align center" aria-pressed={textAlign === 'center'} title="Align center" style={buttonStyle(textAlign === 'center')} onMouseDown={handleToolbarMouseDown} onClick={() => applyAlignment('center')}>
-          <AlignCenter size={14} />
-        </button>
-        <button type="button" aria-label="Align right" aria-pressed={textAlign === 'right'} title="Align right" style={buttonStyle(textAlign === 'right')} onMouseDown={handleToolbarMouseDown} onClick={() => applyAlignment('right')}>
-          <AlignRight size={14} />
-        </button>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          Color
-          <input
-            type="color"
-            aria-label="Text color"
-            value={textColor}
-            style={{ ...controlStyle, width: 36, padding: 2, cursor: 'pointer' }}
-            onMouseDown={saveSelection}
-            onChange={(event) => {
-              setTextColor(event.target.value);
-              applyInlineStyle({ color: event.target.value });
-            }}
-          />
-        </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Font size — type any value or use the arrows">
-          Size
-          <input
-            type="number"
-            aria-label="Font size in pixels"
+      <div
+        ref={toolbarRef}
+        role="toolbar"
+        aria-label="Rich text formatting toolbar"
+        data-text-toolbar
+        className="fixed z-[10000] flex w-max max-w-[calc(100vw-16px)] flex-col rounded-xl border border-ui-600 bg-ui-850 text-xs text-gray-300 shadow-2xl"
+        style={{ left: toolbarPosition?.left ?? 8, top: toolbarPosition?.top ?? 8, fontFamily: 'Inter, Arial, sans-serif' }}
+      >
+        {/* Row 1: character formatting */}
+        <div className="flex flex-wrap items-center gap-1 px-2 pt-2 pb-1.5">
+          <NumberField
+            label="Font size"
+            title="Font size (px) — type any value, or use ↑ / ↓"
+            icon={<Type size={13} />}
+            value={fontSizeInput}
             min={MIN_FONT_SIZE}
             max={MAX_FONT_SIZE}
             step={0.5}
-            value={fontSizeInput}
-            style={{ ...controlStyle, width: 62 }}
-            onMouseDown={saveSelection}
-            onFocus={saveSelection}
-            onChange={(event) => {
-              setFontSizeInput(event.target.value);
-              fontSizeDirtyRef.current = true;
-              // Typing waits for Enter/blur; spinner arrows and ↑/↓ keys
-              // (no typing inputType) apply straight away.
-              const inputType = (event.nativeEvent as InputEvent).inputType;
-              if (!inputType) {
-                const input = event.currentTarget;
-                commitFontSizeInput(input.value);
-                // Applying focuses the editor; hand focus back so repeated
-                // arrow presses keep stepping the size.
-                input.focus();
-              }
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                commitFontSizeInput();
-              }
-            }}
-            onBlur={() => commitFontSizeInput()}
+            onSave={saveSelection}
+            onCommit={commitFontSize}
           />
-          px
-        </label>
-        <label>
-          <span className="sr-only">Line height</span>
-          <select aria-label="Line height" defaultValue="" style={controlStyle} onMouseDown={saveSelection} onChange={(event) => {
-            const height = Number(event.target.value);
-            if (height) applyLineHeight(height);
-            event.target.value = '';
-          }}>
-            <option value="" disabled>Line height</option>
-            {lineHeights.map((height) => <option key={height} value={height}>{height}px line</option>)}
-          </select>
-        </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 4, flexBasis: '100%' }}>
-          Top space
-          <input
-            type="number"
-            aria-label="Space above selected paragraph in pixels"
-            min={0}
-            value={topSpace}
+          <ToolbarDivider />
+          <ToolbarButton label="Bold" shortcut="Ctrl+B" active={activeFormats.bold} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('strong', ['B', 'STRONG'], 'fontWeight', { fontWeight: 'normal' })}>
+            <Bold size={15} strokeWidth={2.5} />
+          </ToolbarButton>
+          <ToolbarButton label="Italic" shortcut="Ctrl+I" active={activeFormats.italic} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('em', ['I', 'EM'], 'fontStyle', { fontStyle: 'normal' })}>
+            <Italic size={15} />
+          </ToolbarButton>
+          <ToolbarButton label="Underline" shortcut="Ctrl+U" active={activeFormats.underline} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('u', ['U'], 'textDecoration', { textDecoration: 'none' })}>
+            <Underline size={15} />
+          </ToolbarButton>
+          <ToolbarDivider />
+          <ToolbarButton label="Superscript" active={activeFormats.superscript} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('sup', ['SUP'], 'verticalAlign', { verticalAlign: 'baseline', fontSize: 'inherit' }, 'super')}>
+            <Superscript size={15} />
+          </ToolbarButton>
+          <ToolbarButton label="Subscript" active={activeFormats.subscript} onMouseDown={handleToolbarMouseDown} onClick={() => toggleInlineTag('sub', ['SUB'], 'verticalAlign', { verticalAlign: 'baseline', fontSize: 'inherit' }, 'sub')}>
+            <Subscript size={15} />
+          </ToolbarButton>
+          <ToolbarDivider />
+          <ToolbarButton label="Insert link" onMouseDown={handleToolbarMouseDown} onClick={insertLink}>
+            <Link2 size={15} />
+          </ToolbarButton>
+          <label
+            title="Text color"
+            className="relative inline-flex h-7 w-7 cursor-pointer flex-col items-center justify-center rounded-md text-gray-300 hover:bg-overlay/[0.08] hover:text-gray-50"
             onMouseDown={saveSelection}
-            onChange={(event) => applyTopSpace(event.target.value)}
-            style={{ ...controlStyle, width: 58 }}
-          />
-          px
-        </label>
-        <button type="button" style={{ ...buttonStyle(), marginLeft: 'auto' }} onClick={onCancel}>Cancel</button>
-        <button type="button" style={{ ...buttonStyle(), background: '#111827', color: '#ffffff' }} onClick={commit}>Done</button>
+          >
+            <Baseline size={15} />
+            <span className="mt-[-2px] h-[3px] w-4 rounded-full border border-overlay/20" style={{ background: textColor }} />
+            <input
+              type="color"
+              aria-label="Text color"
+              value={textColor}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              onChange={(event) => {
+                setTextColor(event.target.value);
+                applyInlineStyle({ color: event.target.value });
+              }}
+            />
+          </label>
         </div>
+
+        {/* Row 2: paragraph settings */}
+        <div className="flex flex-wrap items-center gap-1 border-t border-ui-700 px-2 py-1.5">
+          <ToolbarButton label="Align left" active={textAlign === 'left'} onMouseDown={handleToolbarMouseDown} onClick={() => applyAlignment('left')}>
+            <AlignLeft size={15} />
+          </ToolbarButton>
+          <ToolbarButton label="Align center" active={textAlign === 'center'} onMouseDown={handleToolbarMouseDown} onClick={() => applyAlignment('center')}>
+            <AlignCenter size={15} />
+          </ToolbarButton>
+          <ToolbarButton label="Align right" active={textAlign === 'right'} onMouseDown={handleToolbarMouseDown} onClick={() => applyAlignment('right')}>
+            <AlignRight size={15} />
+          </ToolbarButton>
+          <ToolbarDivider />
+          <ToolbarButton label="Bulleted list" active={activeList === 'ul'} onMouseDown={handleToolbarMouseDown} onClick={() => toggleList('ul')}>
+            <List size={15} />
+          </ToolbarButton>
+          <ToolbarButton label="Numbered list" active={activeList === 'ol'} onMouseDown={handleToolbarMouseDown} onClick={() => toggleList('ol')}>
+            <ListOrdered size={15} />
+          </ToolbarButton>
+          <label
+            title={activeList ? 'Bullet colour' : 'Bullet colour (put the cursor in a list first)'}
+            data-bullet-color
+            className={`relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${activeList
+              ? 'cursor-pointer text-gray-300 hover:bg-overlay/[0.08] hover:text-gray-50'
+              : 'cursor-not-allowed opacity-40'}`}
+            onMouseDown={saveSelection}
+          >
+            <span
+              aria-hidden
+              className="block h-3 w-3 rounded-full shadow-[0_0_0_1.5px_rgb(var(--ui-850)),0_0_0_2.5px_rgb(var(--ui-500))]"
+              style={{ background: bulletColor }}
+            />
+            <input
+              type="color"
+              aria-label="Bullet colour"
+              value={bulletColor}
+              disabled={!activeList}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+              onChange={(event) => applyBulletColor(event.target.value)}
+            />
+          </label>
+          <ToolbarDivider />
+          <NumberField
+            label="Line height"
+            caption="Line height"
+            title="Line height (px) for the selected paragraphs — type any value. Clear it to go back to the default."
+            value={lineHeightInput}
+            placeholder={lineHeightActual || 'Auto'}
+            min={MIN_LINE_HEIGHT}
+            max={MAX_LINE_HEIGHT}
+            step={1}
+            onSave={saveSelection}
+            onCommit={commitLineHeight}
+          />
+          <NumberField
+            label="Space above paragraph"
+            caption="Space above"
+            title="Space above the selected paragraphs (px)"
+            value={topSpace}
+            min={0}
+            max={MAX_TOP_SPACE}
+            step={1}
+            onSave={saveSelection}
+            onCommit={commitTopSpace}
+          />
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center gap-2 border-t border-ui-700 px-2 py-1.5">
+          <span className="mr-auto pl-1 text-[11px] text-gray-500">Ctrl+Enter to save · Esc to cancel</span>
+          <button
+            type="button"
+            className="h-7 rounded-md px-3 font-medium text-gray-300 hover:bg-overlay/[0.08] hover:text-gray-50"
+            onClick={onCancel}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="h-7 rounded-md bg-blue-600 px-3 font-semibold text-white hover:bg-blue-500"
+            onClick={commit}
+          >
+            Done
+          </button>
+        </div>
+      </div>
       <div
         style={{
           position: 'fixed',
@@ -680,6 +928,7 @@ export function InlineTextEditor({
           role="textbox"
           aria-label="Edit rich text"
           aria-multiline="true"
+          data-rich-text
           onInput={saveSelection}
           onMouseUp={() => { saveSelection(); refreshFormats(); }}
           onKeyUp={() => { saveSelection(); refreshFormats(); }}
@@ -699,13 +948,21 @@ export function InlineTextEditor({
             transform: `rotate(${element.rotation || 0}deg) scale(${element.scaleX || 1}, ${element.scaleY || 1})`,
             transformOrigin: element.transformOrigin || '50% 50%',
             boxSizing: 'border-box',
+            // Transparent, no padding or border: the text sits exactly where
+            // it is drawn on the canvas. The outline marks the box without
+            // taking space; the scrollbar is hidden.
             overflow: 'auto',
-            padding: 2,
-            border: '2px solid #3b82f6',
-            borderRadius: 8,
-            outline: 'none',
-            background: canvasBackground || '#ffffff',
+            scrollbarWidth: 'none',
+            padding: 0,
+            border: 0,
+            borderRadius: 2,
+            outline: '1.5px solid #3b82f6',
+            outlineOffset: 2,
+            background: 'transparent',
             color: element.fill || '#000000',
+            letterSpacing: `${element.letterSpacing || 0}px`,
+            textDecoration: element.textDecoration || 'none',
+            textShadow: getTextShadowCss(element) || undefined,
             fontSize: element.fontSize || 14,
             fontFamily: element.fontFamily || 'Arial, sans-serif',
             fontWeight: element.fontWeight || 'normal',

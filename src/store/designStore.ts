@@ -83,6 +83,19 @@ export interface ElementTimedAnimation {
     loopCount?: number;
 }
 
+/** A continuous spin that plays on top of the element's other animations. */
+export interface ElementSpin {
+    /** Seconds per full turn (lower = faster). */
+    turnDuration: number;
+    direction: 'cw' | 'ccw';
+    /** Seconds from the banner start when the spin begins. */
+    start: number;
+    /** Seconds from the banner start when the spin stops; unset = the banner end. */
+    end?: number;
+    /** Seconds the spin takes to glide to a stop after `end` (0 / unset = stops dead). */
+    stopEase?: number;
+}
+
 export interface Artboard {
     id: string;
     label: string;
@@ -101,6 +114,11 @@ export interface DesignElement {
     height?: number;
     naturalWidth?: number;
     naturalHeight?: number;
+    /**
+     * Images only: the part of the source image shown, as fractions (0–1) of
+     * its natural size. Unset = the whole image. See utils/imageCrop.
+     */
+    crop?: { x: number; y: number; width: number; height: number };
     /** Image blur in px (0 / unset = sharp). See utils/imageEffects. */
     blur?: number;
     /**
@@ -193,6 +211,13 @@ export interface DesignElement {
     textAnimationSpeed?: number;
     // Additional timed animation blocks, each playing inside its own timeframe
     animations?: ElementTimedAnimation[];
+    /**
+     * Continuous spin layered ON TOP of every other animation: it turns the
+     * element while its entrance, keyframes and exit move / scale / fade it
+     * (e.g. a glowing ring that keeps spinning while it zooms). See
+     * `getSpinPlan` in utils/keyframes.
+     */
+    spin?: ElementSpin;
     // Hover Effects
     hoverAnimation?: 'none' | 'colorChange' | 'glow' | 'shadowPop' | 'letterSpacing' | 'scale';
     hoverColor?: string;
@@ -359,7 +384,7 @@ export interface DesignState {
     selectedKeyframe: SelectedKeyframe | null;
     playheadTime: number;
     isPlaying: boolean;
-    /** True while the user hovers over ISI content during playback G�� the global
+    /** True while the user hovers over ISI content during playback — the global
      *  playhead (timeline) freezes until the mouse leaves. */
     previewPaused: boolean;
     canvasWidth: number;
@@ -644,7 +669,7 @@ const persistActiveElements = (state: DesignState): Artboard[] =>
 
 /**
  * Clone elements for another artboard with fresh, board-unique ids so that in
- * the multi-size view every size owns independent elements G�� selecting or
+ * the multi-size view every size owns independent elements — selecting or
  * editing a component affects only that one size, never the others.
  * Keyframe and timed-animation block ids are remapped too.
  */

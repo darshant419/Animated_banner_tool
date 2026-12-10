@@ -1,4 +1,5 @@
 import type { DesignElement } from '../store/designStore';
+import { ORSERDU_PIK3CA_TEMPLATE } from './orserduPik3caTemplate';
 
 export type TemplateMode = 'emr' | 'animated';
 
@@ -11,6 +12,8 @@ export type BannerTemplate = {
     width: number;
     height: number;
     totalDuration: number;
+    /** Replay the banner when it ends (default true). */
+    loop?: boolean;
     elements: DesignElement[];
 };
 
@@ -56,6 +59,7 @@ const HEADLINE_2 = 'Proven Efficacy in\nESR1-mutant mBC';
 const HEADLINE_3 = 'Empowering Patients\nwith Mutant mBC';
 
 export const BANNER_TEMPLATES: BannerTemplate[] = [
+    ORSERDU_PIK3CA_TEMPLATE,
     {
         id: 'emr-static-300x250',
         name: 'EMR Static Banner',

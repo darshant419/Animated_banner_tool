@@ -146,17 +146,17 @@ export const InsertPanel: React.FC<InsertPanelProps> = ({ onClose }) => {
     };
 
     const cardBase =
-        'flex flex-col items-center justify-center gap-2 rounded-2xl bg-white/[0.05] text-gray-200 ' +
-        'hover:bg-white/[0.09] hover:text-white active:scale-[0.98] transition disabled:opacity-60 disabled:cursor-wait';
+        'flex flex-col items-center justify-center gap-2 rounded-2xl bg-overlay/[0.05] text-gray-200 ' +
+        'hover:bg-overlay/[0.09] hover:text-gray-50 active:scale-[0.98] transition disabled:opacity-60 disabled:cursor-wait';
 
     return (
-        <div className="w-80 bg-[#15151c] border-r border-[#2a2a35] flex flex-col h-full z-10">
+        <div className="w-80 bg-ui-850 border-r border-ui-600 flex flex-col h-full z-10">
             {/* Header */}
             <div className="relative flex items-center justify-center h-14 shrink-0">
                 <h2 className="text-sm font-semibold text-gray-100">Insert</h2>
                 <button
                     onClick={onClose}
-                    className="absolute right-3 p-1.5 rounded-md text-gray-400 hover:text-white hover:bg-white/10 transition"
+                    className="absolute right-3 p-1.5 rounded-md text-gray-400 hover:text-gray-50 hover:bg-overlay/10 transition"
                     title="Close"
                     aria-label="Close insert panel"
                 >
@@ -173,7 +173,7 @@ export const InsertPanel: React.FC<InsertPanelProps> = ({ onClose }) => {
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder="Search elements"
-                        className="w-full h-11 pl-9 pr-3 rounded-xl border border-[#2a2a35] bg-[#1a1a21] text-sm text-gray-100 placeholder:text-gray-500 focus:border-red-500 focus:outline-none transition"
+                        className="w-full h-11 pl-9 pr-3 rounded-xl border border-ui-600 bg-ui-800 text-sm text-gray-100 placeholder:text-gray-500 focus:border-red-500 focus:outline-none transition"
                     />
                 </div>
 

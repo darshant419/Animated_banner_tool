@@ -35,5 +35,7 @@ describe('buildTrackModel', () => {
         const m = buildTrackModel(el, 10);
         expect(m.text?.start).toBe(1);
         expect(m.text!.end).toBeGreaterThan(1);
+        // The effect reveals the text, so the layer appears when it starts.
+        expect(m.lifeStart).toBe(1);
     });
 });

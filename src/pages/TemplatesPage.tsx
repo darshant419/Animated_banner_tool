@@ -154,7 +154,7 @@ export const TemplatesPage: React.FC = () => {
                             Reuse a saved design as the starting point for a new banner — sizes, animations and images are kept.
                         </p>
                     </div>
-                    <div className="flex items-center gap-1 bg-[#15151c] border border-[#2a2a35] rounded-lg p-1">
+                    <div className="flex items-center gap-1 bg-ui-850 border border-ui-600 rounded-lg p-1">
                         <button
                             onClick={() => setTab('saved')}
                             className={`px-3 py-1.5 rounded-md text-xs font-semibold transition ${
@@ -182,7 +182,7 @@ export const TemplatesPage: React.FC = () => {
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             placeholder="Search templates..."
-                            className="w-full pl-9 pr-3 py-2 text-sm bg-[#15151c] border border-[#2a2a35] rounded-md text-gray-100 focus:border-red-500 focus:outline-none"
+                            className="w-full pl-9 pr-3 py-2 text-sm bg-ui-850 border border-ui-600 rounded-md text-gray-100 focus:border-red-500 focus:outline-none"
                         />
                     </div>
                     {tab === 'built-in' &&
@@ -193,7 +193,7 @@ export const TemplatesPage: React.FC = () => {
                                 className={`px-3 py-1.5 rounded-full text-xs font-medium transition ${
                                     category === cat
                                         ? 'bg-red-600 text-white'
-                                        : 'bg-[#15151c] text-gray-400 border border-[#2a2a35] hover:text-gray-200'
+                                        : 'bg-ui-850 text-gray-400 border border-ui-600 hover:text-gray-200'
                                 }`}
                             >
                                 {cat}
@@ -221,9 +221,9 @@ export const TemplatesPage: React.FC = () => {
                             {filteredSaved.map((template) => (
                                 <div
                                     key={template.id}
-                                    className="group bg-[#15151c] border border-[#2a2a35] rounded-xl overflow-hidden hover:border-red-500/60 transition flex flex-col"
+                                    className="group bg-ui-850 border border-ui-600 rounded-xl overflow-hidden hover:border-red-500/60 transition flex flex-col"
                                 >
-                                    <div className="h-36 bg-[#121217] flex items-center justify-center relative">
+                                    <div className="h-36 bg-ui-900 flex items-center justify-center relative">
                                         <TemplateThumb
                                             width={template.canvasWidth}
                                             height={template.canvasHeight}
@@ -231,7 +231,7 @@ export const TemplatesPage: React.FC = () => {
                                             animated={template.mode === 'animated'}
                                             maxHeight={120}
                                         />
-                                        <span className="absolute top-2 left-2 text-[9px] px-1.5 py-0.5 rounded font-bold bg-white/10 text-gray-200">
+                                        <span className="absolute top-2 left-2 text-[9px] px-1.5 py-0.5 rounded font-bold bg-overlay/10 text-gray-200">
                                             {template.category}
                                         </span>
                                     </div>
@@ -245,7 +245,7 @@ export const TemplatesPage: React.FC = () => {
                                                 {template.mode === 'animated' ? 'animated' : 'static'} · {formatRelativeTime(template.updatedAt)}
                                             </p>
                                         </div>
-                                        <div className="flex items-center gap-1 mt-3 pt-2 border-t border-white/5">
+                                        <div className="flex items-center gap-1 mt-3 pt-2 border-t border-overlay/5">
                                             <button
                                                 onClick={() => handleUseSaved(template.id)}
                                                 disabled={actionLoading === template.id}
@@ -262,7 +262,7 @@ export const TemplatesPage: React.FC = () => {
                                             <div className="flex-1" />
                                             <button
                                                 onClick={() => handleDuplicate(template.id)}
-                                                className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded"
+                                                className="p-1.5 text-gray-400 hover:text-gray-50 hover:bg-overlay/10 rounded"
                                                 title="Duplicate template"
                                             >
                                                 <Copy size={13} />
@@ -285,7 +285,7 @@ export const TemplatesPage: React.FC = () => {
                         {filteredBuiltIn.map((template) => (
                             <div
                                 key={template.id}
-                                className="group bg-[#15151c] border border-[#2a2a35] rounded-xl p-4 hover:border-red-500/60 transition flex gap-4 items-center"
+                                className="group bg-ui-850 border border-ui-600 rounded-xl p-4 hover:border-red-500/60 transition flex gap-4 items-center"
                             >
                                 <TemplateThumb
                                     width={template.width}
@@ -298,7 +298,7 @@ export const TemplatesPage: React.FC = () => {
                                     <h3 className="text-[13px] font-semibold text-gray-50 leading-tight">{template.name}</h3>
                                     <p className="text-[11px] text-gray-400 mt-1">
                                         {template.width} × {template.height}px · {template.totalDuration}s{' '}
-                                        {template.mode === 'animated' ? 'loop' : 'static'}
+                                        {template.mode !== 'animated' ? 'static' : template.loop === false ? 'plays once' : 'loop'}
                                     </p>
                                     <span
                                         className={`inline-flex items-center gap-1 mt-1.5 text-[9px] px-1.5 py-0.5 rounded font-semibold ${
@@ -320,7 +320,7 @@ export const TemplatesPage: React.FC = () => {
                                         <button
                                             onClick={() => handleSaveBuiltIn(template)}
                                             disabled={actionLoading === template.id}
-                                            className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-[#2a2a35] text-gray-300 hover:text-white hover:border-red-500/60 disabled:opacity-40"
+                                            className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-ui-600 text-gray-300 hover:text-gray-50 hover:border-red-500/60 disabled:opacity-40"
                                             title="Copy into my templates"
                                         >
                                             {actionLoading === template.id ? (

@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import type { DesignElement } from '../store/designStore';
-import { getElementBaseState, getElementKeyframes, getElementTransformOffset } from './keyframes';
+import { getElementBaseState, getElementKeyframes, getElementTransformOffset, getSpinPlan } from './keyframes';
 import { escapeHtml, sanitizeRichText } from './richText';
 import {
     applyIsiTextClickTags,
@@ -11,6 +11,7 @@ import {
     buildClickTagDeclarations,
     buildClickTagPlan,
     buildElementAnimationCss,
+    buildSpinAnimationCss,
     buildIsiBulletCss,
     buildIsiLineHeightCss,
     getIsiLineHeight,
@@ -30,7 +31,8 @@ import {
 import { TEXT_ANIMATION_BASE_CSS_LINES, buildTextAnimationExport, getTextAnimation } from './textAnimations';
 import { buildWebFontLinkTags } from './webFonts';
 import { getCssBackground } from './shapeFill';
-import { getImageFilterCss } from './imageEffects';
+import { getImageFilterCss, getTextShadowCss } from './imageEffects';
+import { getCropBackgroundCss } from './imageCrop';
 
 /**
  * Builds the exported HTML5 banner package (index.html + css/styles.css +
@@ -108,6 +110,8 @@ const BASE_CSS_LINES: string[] = [
     '.iScrollIndicator { border-radius: 5px; width: 6px !important; height: 13px !important; margin-top: 0px !important; right: 1px !important; position: absolute; background: #f2f2f2; cursor: pointer; display: block !important; }',
     // Transparent anchor over a linked element: the element's box is the click area.
     '.clicktag-area { position: absolute; display: block; cursor: pointer; text-decoration: none; }',
+    // Bullet / number colour of text-layer lists (see utils/richText).
+    '.element li::marker { color: var(--marker-color, currentColor); }',
 
     // ── Word-by-word text animation (like "Real experiences. Real tips." stagger) ──
     // Each word is wrapped in <span class="word" style="--i:N"> and the
@@ -241,6 +245,10 @@ export async function buildBannerPackage({
 
         // Hidden layers are skipped so the exported banner matches the canvas.
         if (el.visible === false) continue;
+
+        // Where this element's markup starts, so a spinning element can be
+        // wrapped in its motion box afterwards.
+        const markupStart = htmlBodyParts.length;
 
         if (el.type === 'isiScroll') {
             const fontCol = el.fill || '#000000';
@@ -440,7 +448,7 @@ export async function buildBannerPackage({
                 }
             }
             htmlBodyParts.push('          <div id="' + id + '" class="element">' + innerHtml + '</div>');
-            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 60) + 'px; z-index: ' + z + '; color: ' + (el.fill) + '; font-size: ' + (el.fontSize || 12) + 'px; font-family: ' + (el.fontFamily || 'Arial, sans-serif') + '; font-weight: ' + (el.fontWeight || 'normal') + '; font-style: ' + (el.fontStyle || 'normal') + '; text-decoration: ' + (el.textDecoration || 'none') + '; text-align: ' + (el.textAlign || 'left') + '; white-space: pre-wrap; line-height: ' + (el.lineHeight || 1.2) + '; letter-spacing: ' + (el.letterSpacing || 0) + 'px; overflow: hidden; transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
+            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 60) + 'px; z-index: ' + z + '; color: ' + (el.fill) + '; font-size: ' + (el.fontSize || 12) + 'px; font-family: ' + (el.fontFamily || 'Arial, sans-serif') + '; font-weight: ' + (el.fontWeight || 'normal') + '; font-style: ' + (el.fontStyle || 'normal') + '; text-decoration: ' + (el.textDecoration || 'none') + '; text-align: ' + (el.textAlign || 'left') + '; white-space: pre-wrap; line-height: ' + (el.lineHeight || 1.2) + '; letter-spacing: ' + (el.letterSpacing || 0) + 'px; overflow: hidden; transform-origin: ' + (el.transformOrigin || '50% 50%') + (getTextShadowCss(el) ? '; text-shadow: ' + getTextShadowCss(el) : '') + ' }');
 
             // Word-by-word text animation: trigger the animate-words class at the
             // configured delay so each word's staggered CSS animation starts on time.
@@ -457,7 +465,16 @@ export async function buildBannerPackage({
             images.push({ name: imgName, dataUrl: el.src.startsWith('data:') ? el.src : undefined, remoteUrl: el.src.startsWith('data:') ? undefined : el.src, kind: 'image' });
             const imgW = Number(el.width) || 300;
             const imgH = Number(el.height) || 200;
-            htmlBodyParts.push('          <img id="' + id + '" class="element" src="images/' + imgName + '" style="width: ' + imgW + 'px; height: ' + imgH + 'px;">');
+            // A cropped image is a box showing part of the picture as a
+            // scaled, shifted background (see utils/imageCrop). It goes in
+            // the inline style: a url() in css/styles.css would resolve from
+            // the css folder, and the image path is rewritten in the HTML.
+            const cropCss = getCropBackgroundCss({ ...el, width: imgW, height: imgH }, 'images/' + imgName);
+            if (cropCss) {
+                htmlBodyParts.push('          <div id="' + id + '" class="element" role="img" style="width: ' + imgW + 'px; height: ' + imgH + 'px; ' + cropCss.replace(/"/g, '&quot;') + ';"></div>');
+            } else {
+                htmlBodyParts.push('          <img id="' + id + '" class="element" src="images/' + imgName + '" style="width: ' + imgW + 'px; height: ' + imgH + 'px;">');
+            }
             const imageFilter = getImageFilterCss(el);
             cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + imgW + 'px; height: ' + imgH + 'px; z-index: ' + z + '; transform-origin: ' + (el.transformOrigin || '50% 50%') + (imageFilter ? '; filter: ' + imageFilter : '') + ' }');
         } else if (el.type === 'video' && el.src) {
@@ -481,13 +498,39 @@ export async function buildBannerPackage({
             continue;
         }
 
+        // A spinning element is wrapped in a "motion" box that takes over the
+        // element's position, base transform and main animation, while the
+        // element itself (now at 0,0 inside it) runs only the spin. Two
+        // animations on two boxes = the spin layers on top of the motion.
+        const spinPlan = getSpinPlan(el, totalDuration);
+        const animId = spinPlan ? id + '-motion' : id;
+        if (spinPlan) {
+            htmlBodyParts.splice(markupStart, 0, '          <div id="' + animId + '" class="element spin-host">');
+            htmlBodyParts.push('          </div>');
+            cssLines.push(
+                '#' + animId + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 0) + 'px; height: ' + (el.height || 0) + 'px; z-index: ' + z + '; }',
+                '#' + id + ' { left: 0; top: 0; transform-origin: ' + base.transformOrigin + '; }',
+            );
+            const spinCss = buildSpinAnimationCss({ id, plan: spinPlan, totalDuration });
+            cssLines.push(...spinCss.css);
+            timelineEvents.push(
+                buildAnimationStartEvent({
+                    id,
+                    startDelayMs: 0,
+                    durationMs: spinCss.durationMs,
+                    loop: false,
+                    animationName: spinCss.animationName,
+                }),
+            );
+        }
+
         const baseTransform = [
             'rotate(' + base.rotation + 'deg)',
             'scaleX(' + base.scaleX + ')',
             'scaleY(' + base.scaleY + ')',
         ].join(' ');
         cssLines.push(
-            '#' + id + ' { opacity: ' + base.opacity / 100 + '; transform: ' + baseTransform + '; transform-origin: ' + base.transformOrigin + '; }',
+            '#' + animId + ' { opacity: ' + base.opacity / 100 + '; transform: ' + baseTransform + '; transform-origin: ' + base.transformOrigin + '; }',
         );
 
         // Click tag: a transparent anchor over the element's exact box turns it
@@ -513,13 +556,15 @@ export async function buildBannerPackage({
         const kfs = getElementKeyframes(el, totalDuration);
         const loopAnim = el.anim?.loop === true || el.animationLoop === true;
         const animationCss = buildElementAnimationCss({
-            id,
+            id: animId,
             frames: kfs,
             base,
             elX: el.x,
             elY: el.y,
             totalDuration,
-            filterForBlur: el.type === 'image' ? (blur) => getImageFilterCss(el, blur) : undefined,
+            // On the motion wrapper a plain blur is enough: the image keeps
+            // its own filter inside it.
+            filterForBlur: el.type === 'image' && !spinPlan ? (blur) => getImageFilterCss(el, blur) : undefined,
         });
 
         if (animationCss) {
@@ -529,12 +574,12 @@ export async function buildBannerPackage({
             // until the animation is attached, so it cannot flash its resting
             // state before its entrance runs.
             if (animationCss.initialHidden) {
-                cssLines.push('#' + id + ' { opacity: 0; }');
+                cssLines.push('#' + animId + ' { opacity: 0; }');
             }
 
             timelineEvents.push(
                 buildAnimationStartEvent({
-                    id,
+                    id: animId,
                     startDelayMs: animationCss.startDelayMs,
                     durationMs: animationCss.durationMs,
                     loop: loopAnim,

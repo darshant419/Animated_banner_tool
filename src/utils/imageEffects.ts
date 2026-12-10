@@ -1,4 +1,5 @@
 import type { DesignElement } from '../store/designStore';
+import { normalizeCrop } from './imageCrop';
 
 /**
  * Image effects (blur, opacity, drop shadow) and aspect-ratio locking.
@@ -63,6 +64,47 @@ export const getDropShadowCss = (el: DesignElement): string => {
     return `drop-shadow(${x}px ${y}px ${blur}px ${colorWithOpacity(el.shadowColor as string, el.shadowOpacity ?? 1)})`;
 };
 
+type ShadowFields = Pick<DesignElement, 'shadowColor' | 'shadowBlur' | 'shadowOffsetX' | 'shadowOffsetY' | 'shadowOpacity'>;
+
+/** Clears every shadow field (no shadow). */
+export const NO_SHADOW: ShadowFields = {
+    shadowColor: undefined,
+    shadowBlur: undefined,
+    shadowOffsetX: undefined,
+    shadowOffsetY: undefined,
+    shadowOpacity: undefined,
+};
+
+/** Shadow applied when the user switches a text shadow on. */
+export const DEFAULT_TEXT_SHADOW = {
+    shadowColor: '#000000',
+    shadowBlur: 4,
+    shadowOffsetX: 2,
+    shadowOffsetY: 2,
+    shadowOpacity: 0.5,
+} as const satisfies ShadowFields;
+
+/** One-click text shadow looks. */
+export const TEXT_SHADOW_PRESETS: Array<{ label: string; shadow: ShadowFields }> = [
+    { label: 'Soft', shadow: { ...DEFAULT_TEXT_SHADOW } },
+    { label: 'Hard', shadow: { shadowColor: '#000000', shadowBlur: 0, shadowOffsetX: 2, shadowOffsetY: 2, shadowOpacity: 0.8 } },
+    { label: 'Lift', shadow: { shadowColor: '#000000', shadowBlur: 10, shadowOffsetX: 0, shadowOffsetY: 4, shadowOpacity: 0.35 } },
+    { label: 'Glow', shadow: { shadowColor: '#ffffff', shadowBlur: 8, shadowOffsetX: 0, shadowOffsetY: 0, shadowOpacity: 1 } },
+];
+
+/**
+ * CSS `text-shadow` matching the Konva text shadow (same blur meaning: 2 ×
+ * standard deviation), or '' when there is none. Used by the rich-text and
+ * text-effect overlays on the canvas, the inline editor and the export.
+ */
+export const getTextShadowCss = (el: ShadowFields): string => {
+    if (!hasElementShadow(el)) return '';
+    const x = finite(el.shadowOffsetX);
+    const y = finite(el.shadowOffsetY);
+    const blur = Math.max(0, finite(el.shadowBlur));
+    return `${x}px ${y}px ${blur}px ${colorWithOpacity(el.shadowColor as string, el.shadowOpacity ?? 1)}`;
+};
+
 /**
  * The CSS `filter` for an exported image: its blur plus its drop shadow.
  * `extraBlur` adds an animated blur (keyframes) on top of the static one.
@@ -102,12 +144,16 @@ export const resizeElementBox = (
         : { height: next, width: Math.max(1, Math.round(next * ratio * 100) / 100) };
 };
 
-/** Height that restores the image's original proportions at its current width. */
+/**
+ * Height that restores the image's original proportions at its current
+ * width. For a cropped image that is the proportion of the cropped part.
+ */
 export const getOriginalRatioHeight = (
-    el: Pick<DesignElement, 'width' | 'naturalWidth' | 'naturalHeight'>,
+    el: Pick<DesignElement, 'width' | 'naturalWidth' | 'naturalHeight' | 'crop'>,
 ): number | null => {
-    const nw = finite(el.naturalWidth);
-    const nh = finite(el.naturalHeight);
+    const crop = normalizeCrop(el.crop);
+    const nw = finite(el.naturalWidth) * (crop ? crop.width : 1);
+    const nh = finite(el.naturalHeight) * (crop ? crop.height : 1);
     const width = finite(el.width);
     if (nw <= 0 || nh <= 0 || width <= 0) return null;
     return Math.max(1, Math.round((width * nh) / nw * 100) / 100);

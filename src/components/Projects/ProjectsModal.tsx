@@ -130,11 +130,11 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
     return (
         <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
             <div
-                className="bg-[#15151c] border border-[#2a2a35] rounded-2xl shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden text-gray-100"
+                className="bg-ui-850 border border-ui-600 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden text-gray-100"
                 onClick={(e) => e.stopPropagation()}
             >
                 {/* Header */}
-                <div className="flex items-center justify-between px-6 py-4 border-b border-[#232330]">
+                <div className="flex items-center justify-between px-6 py-4 border-b border-ui-700">
                     <div className="flex items-center gap-3">
                         <div className="w-9 h-9 bg-red-500/10 text-red-400 rounded-xl flex items-center justify-center border border-red-500/20">
                             <FolderOpen size={20} />
@@ -165,7 +165,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
                         </button>
                         <button
                             onClick={onClose}
-                            className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-lg transition"
+                            className="p-1.5 text-gray-400 hover:text-gray-50 hover:bg-overlay/10 rounded-lg transition"
                         >
                             <X size={18} />
                         </button>
@@ -173,7 +173,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
                 </div>
 
                 {/* Filters & Search */}
-                <div className="px-6 py-3 border-b border-[#232330] flex items-center justify-between gap-4 bg-[#181822]">
+                <div className="px-6 py-3 border-b border-ui-700 flex items-center justify-between gap-4 bg-ui-800">
                     <div className="flex items-center gap-1.5">
                         {(['all', 'animated', 'emr'] as const).map((tab) => (
                             <button
@@ -182,7 +182,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
                                 className={`px-3 py-1 rounded-md text-xs font-medium transition ${
                                     selectedTab === tab
                                         ? 'bg-red-600 text-white'
-                                        : 'text-gray-400 hover:text-white hover:bg-white/5'
+                                        : 'text-gray-400 hover:text-gray-50 hover:bg-overlay/5'
                                 }`}
                             >
                                 {tab.toUpperCase()}
@@ -197,7 +197,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
                             placeholder="Search projects..."
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
-                            className="w-full pl-8 pr-3 py-1.5 bg-[#121217] border border-[#2a2a35] rounded-lg text-xs text-gray-100 placeholder-gray-500 focus:outline-none focus:border-red-500"
+                            className="w-full pl-8 pr-3 py-1.5 bg-ui-900 border border-ui-600 rounded-lg text-xs text-gray-100 placeholder-gray-500 focus:outline-none focus:border-red-500"
                         />
                     </div>
                 </div>
@@ -229,14 +229,14 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
                                     <div
                                         key={project.id}
                                         onClick={() => handleOpenProject(project)}
-                                        className={`group relative bg-[#1a1a24] hover:bg-[#20202d] border rounded-xl overflow-hidden cursor-pointer transition-all duration-200 flex flex-col ${
+                                        className={`group relative bg-ui-800 hover:bg-ui-750 border rounded-xl overflow-hidden cursor-pointer transition-all duration-200 flex flex-col ${
                                             isActive
                                                 ? 'border-red-500 ring-1 ring-red-500/50'
-                                                : 'border-[#2a2a35] hover:border-red-500/50'
+                                                : 'border-ui-600 hover:border-red-500/50'
                                         }`}
                                     >
                                         {/* Thumbnail / Aspect Container */}
-                                        <div className="h-32 bg-[#101015] relative flex items-center justify-center overflow-hidden border-b border-[#232330]">
+                                        <div className="h-32 bg-ui-925 relative flex items-center justify-center overflow-hidden border-b border-ui-700">
                                             {project.thumbnailUrl ? (
                                                 <img
                                                     src={project.thumbnailUrl}
@@ -291,10 +291,10 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
                                             </div>
 
                                             {/* Action Buttons */}
-                                            <div className="flex items-center justify-end gap-1 mt-3 pt-2 border-t border-white/5 opacity-0 group-hover:opacity-100 transition-opacity">
+                                            <div className="flex items-center justify-end gap-1 mt-3 pt-2 border-t border-overlay/5 opacity-0 group-hover:opacity-100 transition-opacity">
                                                 <button
                                                     onClick={(e) => handleDuplicateProject(e, project)}
-                                                    className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded"
+                                                    className="p-1.5 text-gray-400 hover:text-gray-50 hover:bg-overlay/10 rounded"
                                                     title="Duplicate banner"
                                                 >
                                                     <Copy size={13} />
@@ -316,7 +316,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
                 </div>
 
                 {/* Footer Info */}
-                <div className="px-6 py-3 border-t border-[#232330] bg-[#121217] flex items-center justify-between text-xs text-gray-400">
+                <div className="px-6 py-3 border-t border-ui-700 bg-ui-900 flex items-center justify-between text-xs text-gray-400">
                     <div>
                         Total {projects.length} banner{projects.length !== 1 ? 's' : ''} saved
                     </div>

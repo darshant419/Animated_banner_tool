@@ -22,7 +22,7 @@ const ALIGN_BUTTONS: Array<{ mode: AlignMode; label: string; icon: React.ReactNo
 ];
 
 const iconBtn =
-    'flex-1 flex items-center justify-center h-8 rounded-md text-gray-300 hover:text-white hover:bg-[#26262f] transition disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed';
+    'flex-1 flex items-center justify-center h-8 rounded-md text-gray-300 hover:text-gray-50 hover:bg-ui-650 transition disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed';
 
 /**
  * Align buttons. With one element selected they align it to the banner; with
@@ -37,7 +37,7 @@ export const AlignControls: React.FC<{ count: number }> = ({ count }) => {
                 <label className="text-xs font-medium text-gray-400 uppercase">Align</label>
                 <span className="text-[10px] text-gray-500">{multi ? 'to selection' : 'to canvas'}</span>
             </div>
-            <div className="flex gap-0.5 p-1 rounded-lg bg-[#1a1a21] border border-[#2a2a35]">
+            <div className="flex gap-0.5 p-1 rounded-lg bg-ui-800 border border-ui-600">
                 {ALIGN_BUTTONS.map((b) => (
                     <button
                         key={b.mode}
@@ -56,7 +56,7 @@ export const AlignControls: React.FC<{ count: number }> = ({ count }) => {
                 <div className="flex gap-2">
                     <button
                         type="button"
-                        className="flex-1 flex items-center justify-center gap-1.5 h-8 rounded-md border border-[#2a2a35] text-xs text-gray-300 hover:text-white hover:bg-[#26262f] transition disabled:opacity-30 disabled:cursor-not-allowed"
+                        className="flex-1 flex items-center justify-center gap-1.5 h-8 rounded-md border border-ui-600 text-xs text-gray-300 hover:text-gray-50 hover:bg-ui-650 transition disabled:opacity-30 disabled:cursor-not-allowed"
                         disabled={count < 3 || isPlaying}
                         onClick={() => requestAlign('distribute-h')}
                         title={count < 3 ? 'Select 3 or more elements to distribute' : 'Equal horizontal spacing'}
@@ -65,7 +65,7 @@ export const AlignControls: React.FC<{ count: number }> = ({ count }) => {
                     </button>
                     <button
                         type="button"
-                        className="flex-1 flex items-center justify-center gap-1.5 h-8 rounded-md border border-[#2a2a35] text-xs text-gray-300 hover:text-white hover:bg-[#26262f] transition disabled:opacity-30 disabled:cursor-not-allowed"
+                        className="flex-1 flex items-center justify-center gap-1.5 h-8 rounded-md border border-ui-600 text-xs text-gray-300 hover:text-gray-50 hover:bg-ui-650 transition disabled:opacity-30 disabled:cursor-not-allowed"
                         disabled={count < 3 || isPlaying}
                         onClick={() => requestAlign('distribute-v')}
                         title={count < 3 ? 'Select 3 or more elements to distribute' : 'Equal vertical spacing'}
@@ -96,8 +96,8 @@ export const MultiSelectionPanel: React.FC = () => {
     const lockedCount = selected.filter((el) => el.locked).length;
 
     return (
-        <div className="w-80 bg-[#15151c] border-l border-[#2a2a35] overflow-y-auto overflow-x-hidden z-10 flex flex-col">
-            <div className="p-4 border-b border-[#232330]">
+        <div className="w-80 bg-ui-850 border-l border-ui-600 overflow-y-auto overflow-x-hidden z-10 flex flex-col">
+            <div className="p-4 border-b border-ui-700">
                 <div className="flex items-center gap-2">
                     <MousePointerClick size={16} className="text-red-400" />
                     <h2 className="text-sm font-semibold text-gray-100">
@@ -123,14 +123,14 @@ export const MultiSelectionPanel: React.FC = () => {
                         {lockedCount} locked element{lockedCount > 1 ? 's' : ''} won't move or align.
                     </p>
                 )}
-                <div className="space-y-2 border-t border-[#232330] pt-4">
+                <div className="space-y-2 border-t border-ui-700 pt-4">
                     <label className="text-xs font-medium text-gray-400 uppercase">Selection</label>
                     <div className="flex gap-2">
                         {!wholeGroup && (
                             <button
                                 type="button"
                                 onClick={() => groupElements(selectedIds)}
-                                className="flex-1 flex items-center justify-center gap-1.5 h-8 rounded-md border border-[#2a2a35] text-xs font-medium text-gray-200 hover:bg-[#26262f] transition"
+                                className="flex-1 flex items-center justify-center gap-1.5 h-8 rounded-md border border-ui-600 text-xs font-medium text-gray-200 hover:bg-ui-650 transition"
                                 title="Group the selected layers (Ctrl + G)"
                             >
                                 <Group size={13} /> Group
@@ -140,7 +140,7 @@ export const MultiSelectionPanel: React.FC = () => {
                             <button
                                 type="button"
                                 onClick={() => groupIds.forEach((id) => ungroup(id))}
-                                className="flex-1 flex items-center justify-center gap-1.5 h-8 rounded-md border border-[#2a2a35] text-xs font-medium text-gray-200 hover:bg-[#26262f] transition"
+                                className="flex-1 flex items-center justify-center gap-1.5 h-8 rounded-md border border-ui-600 text-xs font-medium text-gray-200 hover:bg-ui-650 transition"
                                 title="Ungroup (Ctrl + Shift + G)"
                             >
                                 <Ungroup size={13} /> Ungroup
@@ -168,19 +168,19 @@ export const MultiSelectionPanel: React.FC = () => {
                     <button
                         type="button"
                         onClick={() => setSelection([])}
-                        className="w-full h-8 rounded-md text-xs text-gray-400 hover:text-white hover:bg-[#26262f] transition"
+                        className="w-full h-8 rounded-md text-xs text-gray-400 hover:text-gray-50 hover:bg-ui-650 transition"
                     >
                         Clear selection (Esc)
                     </button>
                 </div>
-                <div className="space-y-1 border-t border-[#232330] pt-4">
+                <div className="space-y-1 border-t border-ui-700 pt-4">
                     <label className="text-xs font-medium text-gray-400 uppercase">Selected layers</label>
                     {selected.map((el) => (
                         <button
                             key={el.id}
                             type="button"
                             onClick={() => setSelection([el.id])}
-                            className="w-full text-left px-2 py-1.5 rounded text-xs text-gray-300 hover:bg-[#26262f] hover:text-white truncate"
+                            className="w-full text-left px-2 py-1.5 rounded text-xs text-gray-300 hover:bg-ui-650 hover:text-gray-50 truncate"
                             title="Select only this element"
                         >
                             {el.name || `${el.type} ${el.id.slice(-4)}`}

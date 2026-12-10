@@ -9,11 +9,11 @@ type ModeSelectProps = {
 
 export const ModeSelect: React.FC<ModeSelectProps> = ({ onSelect }) => {
  return (
- <div className="min-h-screen bg-gradient-to-br from-black via-[#15151c] to-[#1a1a21]">
+ <div className="min-h-screen bg-gradient-to-br from-ui-950 via-ui-850 to-ui-800">
  <div className="mx-auto max-w-5xl px-4 sm:px-6 py-10 sm:py-14">
  <div className="flex items-center justify-between gap-6 flex-wrap">
  <div>
- <div className="inline-flex items-center gap-2 rounded-full border border-[#2a2a35] bg-[#15151c] px-3 py-1 text-xs text-gray-400 shadow-sm">
+ <div className="inline-flex items-center gap-2 rounded-full border border-ui-600 bg-ui-850 px-3 py-1 text-xs text-gray-400 shadow-sm">
  <Sparkles size={14} className="text-red-500" />
  Choose your workflow
  </div>
@@ -34,7 +34,7 @@ export const ModeSelect: React.FC<ModeSelectProps> = ({ onSelect }) => {
  <button
  type="button"
  onClick={() => onSelect('emr')}
- className="group text-left rounded-2xl border border-[#2a2a35] bg-[#15151c] p-6 shadow-sm transition duration-300 hover:border-red-500/60 hover:bg-[#181820] hover:shadow-[0_0_35px_rgba(239,68,68,0.35)] focus:outline-none focus-visible:border-red-500/60 focus-visible:shadow-[0_0_35px_rgba(239,68,68,0.35)]"
+ className="group text-left rounded-2xl border border-ui-600 bg-ui-850 p-6 shadow-sm transition duration-300 hover:border-red-500/60 hover:bg-ui-800 hover:shadow-[0_0_35px_rgba(239,68,68,0.35)] focus:outline-none focus-visible:border-red-500/60 focus-visible:shadow-[0_0_35px_rgba(239,68,68,0.35)]"
  >
  <div className="flex items-start justify-between gap-4">
  <div>
@@ -52,7 +52,7 @@ export const ModeSelect: React.FC<ModeSelectProps> = ({ onSelect }) => {
  <ArrowRight size={18} />
  </div>
  </div>
- <div className="mt-6 rounded-xl border border-[#2a2a35] bg-[#1a1a21] p-4">
+ <div className="mt-6 rounded-xl border border-ui-600 bg-ui-800 p-4">
  <div className="text-xs text-gray-500">Static banners</div>
  <div className="mt-1 text-sm font-semibold text-gray-100">All sizes</div>
  </div>
@@ -61,7 +61,7 @@ export const ModeSelect: React.FC<ModeSelectProps> = ({ onSelect }) => {
  <button
  type="button"
  onClick={() => onSelect('animated')}
- className="group text-left rounded-2xl border border-[#2a2a35] bg-[#15151c] p-6 shadow-sm transition duration-300 hover:border-red-500/60 hover:bg-[#181820] hover:shadow-[0_0_35px_rgba(239,68,68,0.35)] focus:outline-none focus-visible:border-red-500/60 focus-visible:shadow-[0_0_35px_rgba(239,68,68,0.35)]"
+ className="group text-left rounded-2xl border border-ui-600 bg-ui-850 p-6 shadow-sm transition duration-300 hover:border-red-500/60 hover:bg-ui-800 hover:shadow-[0_0_35px_rgba(239,68,68,0.35)] focus:outline-none focus-visible:border-red-500/60 focus-visible:shadow-[0_0_35px_rgba(239,68,68,0.35)]"
  >
  <div className="flex items-start justify-between gap-4">
  <div>
@@ -79,7 +79,7 @@ export const ModeSelect: React.FC<ModeSelectProps> = ({ onSelect }) => {
  <ArrowRight size={18} />
  </div>
  </div>
- <div className="mt-6 rounded-xl border border-[#2a2a35] bg-[#1a1a21] p-4">
+ <div className="mt-6 rounded-xl border border-ui-600 bg-ui-800 p-4">
  <div className="text-xs text-gray-500">Includes</div>
  <div className="mt-1 text-sm font-semibold text-gray-100">Frames / Animations / ISI</div>
  </div>

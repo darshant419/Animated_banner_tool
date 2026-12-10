@@ -21,7 +21,9 @@ import { getTextAnimation } from '../../utils/textAnimations';
 import { TextAnimationLayer, type TextAnimationSeeker } from './TextAnimationLayer';
 import { getKonvaFillProps, getLineDash } from '../../utils/shapeFill';
 import { IsiRichTextEditor } from '../Common/IsiRichTextEditor';
-import { getImageBlur, isAspectRatioLocked } from '../../utils/imageEffects';
+import { getImageBlur, getTextShadowCss, isAspectRatioLocked } from '../../utils/imageEffects';
+import { getKonvaCrop } from '../../utils/imageCrop';
+import { openImageCrop } from '../ImageCrop/openImageCrop';
 import { SceneCanvas } from 'konva/lib/Canvas';
 import { getGroupMemberIds } from '../../utils/layerGroups';
 
@@ -136,7 +138,9 @@ const drawBlurredImage = (ctx: Konva.Context, shape: Konva.Shape) => {
 
 const URLImage = React.forwardRef<Konva.Image, any>(function URLImage({ image, ...props }, ref) {
   const [img] = useImageWithCrossOrigin(image.src);
-  return <KonvaImage ref={ref} image={img} imageBlur={getImageBlur(image)} sceneFunc={drawBlurredImage} {...props} />;
+  // Konva draws only the cropped part of the source, scaled to the box.
+  const crop = getKonvaCrop(image, img || undefined);
+  return <KonvaImage ref={ref} image={img} crop={crop} imageBlur={getImageBlur(image)} sceneFunc={drawBlurredImage} {...props} />;
 });
 
 const BackgroundImage = ({ src, width, height }: { src: string, width: number, height: number }) => {
@@ -386,6 +390,10 @@ const ElementShape = memo(function ElementShape({
     fill: el.fill,
     draggable: !el.locked && !isPlaying,
     visible: el.visible !== false,
+    // A locked, fully transparent layer (e.g. a click area over the banner)
+    // lets canvas clicks through to the layers under it; it is still
+    // selectable from the Layers panel.
+    listening: !(el.locked && el.opacity === 0),
     cornerRadius: el.cornerRadius,
     stroke: el.stroke,
     strokeWidth: el.strokeWidth,
@@ -456,7 +464,15 @@ const ElementShape = memo(function ElementShape({
       );
     }
     case 'image':
-      return <URLImage ref={ref as any} image={el} {...commonProps} />;
+      return (
+        <URLImage
+          ref={ref as any}
+          image={el}
+          {...commonProps}
+          // Double-click an image to crop it.
+          onDblClick={isPlaying || el.locked || !el.src ? undefined : () => openImageCrop(el.id)}
+        />
+      );
     case 'text': {
       // Konva has no separate fontWeight: it must be combined into fontStyle
       // (e.g. "bold", "italic", "bold italic"), otherwise bold text won't
@@ -693,9 +709,27 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     return link ? [{ el, link }] : [];
   });
 
+  // Nodes the current master timeline drives, and a counter that rebuilds it.
+  const timelineNodes = useRef<Set<Konva.Node> | null>(null);
+  const rebuildQueued = useRef(false);
+  const [nodeEpoch, setNodeEpoch] = useState(0);
+
   const registerNode = useCallback((id: string, node: Konva.Node | null) => {
-    if (node) nodeRefs.current.set(id, node);
-    else nodeRefs.current.delete(id);
+    if (!node) {
+      nodeRefs.current.delete(id);
+      return;
+    }
+    nodeRefs.current.set(id, node);
+    // A node attached after the timeline was built is not animated by it
+    // (React's StrictMode re-attaches refs after re-running effects in dev,
+    // which left the canvas frozen until the next edit): rebuild once.
+    if (timelineNodes.current && !timelineNodes.current.has(node) && !rebuildQueued.current) {
+      rebuildQueued.current = true;
+      requestAnimationFrame(() => {
+        rebuildQueued.current = false;
+        setNodeEpoch((n) => n + 1);
+      });
+    }
   }, []);
 
   const syncRichTextOverlay = useCallback((id: string) => {
@@ -1031,6 +1065,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       totalDuration,
       false,
     );
+    timelineNodes.current = new Set(nodeRefs.current.values());
     masterRef.current.seek(playheadTime, false);
     syncRichTextOverlays();
     // Force Konva to redraw the stage so elements render at their correct
@@ -1060,7 +1095,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       masterRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- playheadTime intentionally excluded: it only seeks, and rebuilding each tick is wasteful.
-  }, [elements, totalDuration, board.width, board.height, syncRichTextOverlays, syncRichTextOverlay, syncIsiOverlays, seekTextAnimations, selectedId]);
+  }, [elements, totalDuration, board.width, board.height, syncRichTextOverlays, syncRichTextOverlay, syncIsiOverlays, seekTextAnimations, selectedId, nodeEpoch]);
 
   useEffect(() => {
     seekTextAnimations(playheadTime, isPlaying);
@@ -1102,7 +1137,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     syncRichTextOverlays();
   }, [isPlaying, playheadTime, elements, syncRichTextOverlays]);
 
-  // Transformer selection G�� only the active board shows selection handles, so
+  // Transformer selection — only the active board shows selection handles, so
   // picking a component in the multi-size view never highlights other sizes.
   useEffect(() => {
     if (!trRef.current) return;
@@ -1120,7 +1155,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     trRef.current.getLayer()?.batchDraw();
   }, [selection, elements, isActive]);
 
-  // Keyboard nudging G�� only the active board handles it (others are mounted too).
+  // Keyboard nudging — only the active board handles it (others are mounted too).
   // Keyboard nudging
   useEffect(() => {
     if (!isActive) return;
@@ -1357,7 +1392,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       style={{ width: board.width * zoom, height: board.height * zoom, border: '1px solid #000000', boxSizing: 'border-box' }}
     >
       {isActive && selectedId && isEditingKeyframe && !isPlaying && (
-        <div className="absolute top-2 left-2 z-30 pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#121218]/90 text-amber-300 border border-amber-500/40 shadow-lg backdrop-blur">
+        <div className="absolute top-2 left-2 z-30 pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-ui-900/90 text-amber-300 border border-amber-500/40 shadow-lg backdrop-blur">
           <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
           <span>{activeKfTarget || hasKfAtPlayhead ? 'Editing Keyframe' : 'Recording Keyframe'} @ {playheadTime.toFixed(2)}s</span>
           <span className="text-gray-400 text-[10px] ml-1">(Drag / Scale to animate)</span>
@@ -1477,7 +1512,8 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
         }}
       >
       {elements.map((el, index) => {
-        if (el.type !== 'text' || el.visible === false || !getTextAnimation(el.textAnimation)) return null;
+        // The layer being edited is shown by the inline editor instead.
+        if (el.type !== 'text' || el.visible === false || !getTextAnimation(el.textAnimation) || editingText?.id === el.id) return null;
         const { offsetX, offsetY } = getElementTransformOffset(el);
         return (
           <TextAnimationLayer
@@ -1494,7 +1530,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       })}
 
       {elements.map((el, index) => {
-        if (el.type !== 'text' || !el.richText || el.visible === false || getTextAnimation(el.textAnimation)) return null;
+        if (el.type !== 'text' || !el.richText || el.visible === false || getTextAnimation(el.textAnimation) || editingText?.id === el.id) return null;
         const { offsetX, offsetY } = getElementTransformOffset(el);
         return (
           <div
@@ -1504,6 +1540,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
               else richTextRefs.current.delete(el.id);
             }}
             aria-hidden="true"
+            data-rich-text
             className="absolute overflow-hidden"
             style={{
               left: el.x - offsetX,
@@ -1521,6 +1558,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
               textAlign: el.textAlign || 'left',
               lineHeight: el.lineHeight || 1.2,
               letterSpacing: `${el.letterSpacing || 0}px`,
+              textShadow: getTextShadowCss(el) || undefined,
               whiteSpace: 'pre-wrap',
               overflowWrap: 'break-word',
               transform: `rotate(${el.rotation || 0}deg) scale(${el.scaleX || 1}, ${el.scaleY || 1})`,
@@ -1579,21 +1617,20 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
             setEditingText(null);
           }}
           onCancel={() => setEditingText(null)}
-          canvasBackground={canvasBackground}
         />
       )}
 
-      {/* On-canvas ISI rich-content editor G�� rendered via a portal so the banner's
+      {/* On-canvas ISI rich-content editor — rendered via a portal so the banner's
           overflow-hidden wrapper can't clip or misposition it */}
       {editingISI && createPortal(
         <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60" onClick={commitISI}>
-          <div className="bg-[#15151c] border border-[#2a2a35] rounded-xl shadow-2xl w-[600px] max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[#232330]">
+          <div className="bg-ui-850 border border-ui-600 rounded-xl shadow-2xl w-[600px] max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-ui-700">
               <div>
                 <h3 className="font-semibold text-gray-50 text-sm">Edit ISI content</h3>
                 <p className="text-xs text-gray-400 mt-0.5">Formatted text. Double-click the ISI tray on the canvas to reopen. Use the HTML button for the source.</p>
               </div>
-              <button onClick={commitISI} className="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
+              <button onClick={commitISI} className="text-gray-400 hover:text-gray-50 text-xl leading-none">&times;</button>
             </div>
             <div className="p-4 space-y-3 overflow-y-auto flex-1 min-h-0">
               <div>
@@ -1602,7 +1639,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
                   type="text"
                   value={editingISI.header}
                   onChange={(e) => setEditingISI({ ...editingISI, header: e.target.value })}
-                  className="w-full border border-[#2a2a35] rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-[#1a1a21] text-gray-100"
+                  className="w-full border border-ui-600 rounded px-2 py-1.5 text-sm focus:border-red-500 focus:outline-none bg-ui-800 text-gray-100"
                   placeholder="e.g. Prescribing Information & Important Safety Information"
                 />
               </div>
@@ -1618,7 +1655,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
                 />
               </div>
             </div>
-            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[#232330]">
+            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-ui-700">
               <button onClick={commitISI} className="px-4 py-1.5 text-sm font-medium bg-red-600 text-white rounded-md hover:bg-red-700">
                 Done
               </button>
@@ -1636,6 +1673,7 @@ export const DesignCanvas: React.FC = () => {
     elements,
     artboards,
     activeArtboardId,
+    setActiveArtboard,
     setMultiArtboardView,
     multiArtboardView,
     selectElement,
@@ -1797,18 +1835,18 @@ export const DesignCanvas: React.FC = () => {
 
   const segBtn = (active: boolean) =>
     `flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition ${
-      active ? 'bg-red-600 text-white shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/10'
+      active ? 'bg-red-600 text-white shadow-sm' : 'text-gray-400 hover:text-gray-50 hover:bg-overlay/10'
     }`;
 
   const zoomBtn =
-    'flex items-center justify-center w-7 h-7 rounded-md text-gray-300 hover:text-white hover:bg-white/10 transition disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed';
+    'flex items-center justify-center w-7 h-7 rounded-md text-gray-300 hover:text-gray-50 hover:bg-overlay/10 transition disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed';
 
   return (
     // Outer wrapper doesn't scroll, so the floating toolbars stay put while the
     // (possibly zoomed-in) board scrolls underneath them.
     <div className="flex-1 flex min-w-0 min-h-0 relative overflow-hidden">
       {/* View mode toggle */}
-      <div className="absolute top-4 right-4 z-50 flex items-center gap-1 bg-[#15151c] border border-[#2a2a35] rounded-lg p-1 shadow-lg">
+      <div className="absolute top-4 right-4 z-50 flex items-center gap-1 bg-ui-850 border border-ui-600 rounded-lg p-1 shadow-lg">
         <button
           onClick={() => setMultiArtboardView(false)}
           className={segBtn(!multiArtboardView)}
@@ -1826,7 +1864,7 @@ export const DesignCanvas: React.FC = () => {
       </div>
 
       {/* Zoom controls */}
-      <div className="absolute bottom-4 right-4 z-50 flex items-center gap-0.5 bg-[#15151c] border border-[#2a2a35] rounded-lg p-1 shadow-lg">
+      <div className="absolute bottom-4 right-4 z-50 flex items-center gap-0.5 bg-ui-850 border border-ui-600 rounded-lg p-1 shadow-lg">
         <button
           onClick={() => setZoomClamped(-ZOOM_STEP)}
           disabled={zoom <= MIN_ZOOM}
@@ -1838,7 +1876,7 @@ export const DesignCanvas: React.FC = () => {
         </button>
         <button
           onClick={resetZoom}
-          className="min-w-[48px] h-7 px-1.5 rounded-md text-xs font-medium font-mono text-gray-200 hover:text-white hover:bg-white/10 transition"
+          className="min-w-[48px] h-7 px-1.5 rounded-md text-xs font-medium font-mono text-gray-200 hover:text-gray-50 hover:bg-overlay/10 transition"
           title="Reset to 100% (Ctrl + 0)"
         >
           {Math.round(zoom * 100)}%
@@ -1858,35 +1896,58 @@ export const DesignCanvas: React.FC = () => {
       ref={(el) => {
         zoomRef.current = el;
       }}
-      className="flex-1 bg-gray-100 flex flex-col items-center justify-start overflow-auto p-4 sm:p-6 md:p-8 pt-10 sm:pt-14 md:pt-16 relative"
+      className="flex-1 bg-workspace flex flex-col items-center justify-start overflow-auto p-4 sm:p-6 md:p-8 pt-10 sm:pt-14 md:pt-16 relative"
     >
       {multiArtboardView ? (
-        /* Multi-size view G�� every artboard live & editable side by side */
-        <div className="w-full min-h-full flex flex-wrap items-start justify-center gap-x-4 sm:gap-x-6 md:gap-x-8 gap-y-6 sm:gap-y-8 md:gap-y-10">
-          {artboards.map((ab) => (
-            <div
-              key={ab.id}
-              className={`rounded-xl border p-2 ${activeArtboardId === ab.id ? 'border-white bg-white/5' : 'border-[#2a2a35] bg-[#15151c]'}`}
-            >
-              <div className="flex items-center justify-between gap-3 px-1 pb-2">
-                <span className="text-[11px] font-semibold text-gray-100">{ab.label}</span>
-                <span className="flex items-center gap-2">
-                  <span className="text-[10px] text-gray-500 font-mono">{ab.width}+�{ab.height}</span>
-                  {activeArtboardId === ab.id ? (
-                    <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-red-500/20 text-red-400 font-bold tracking-wide">EDITING</span>
-                  ) : (
-                    <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-white/5 text-gray-500">click to edit</span>
-                  )}
-                </span>
+        /* Multi-size view — every artboard live & editable side by side */
+        <div className="w-full min-h-full flex flex-wrap items-start justify-center gap-x-6 sm:gap-x-8 md:gap-x-10 gap-y-8 sm:gap-y-10">
+          {artboards.map((ab) => {
+            const isActive = activeArtboardId === ab.id;
+            const width = ab.width * zoom;
+            // Narrow sizes (e.g. 120 / 160 wide) put the dimensions on a second
+            // line, so the label never makes the column wider than the banner.
+            // Every label area has the same height, so all boards start on one line.
+            const narrow = width < 170;
+            return (
+              <div key={ab.id} className="flex flex-col gap-1.5" style={{ width }} data-artboard-card={ab.label}>
+                <button
+                  type="button"
+                  onClick={() => setActiveArtboard(ab.id)}
+                  aria-pressed={isActive}
+                  title={isActive ? `Editing ${ab.label}` : `Click to edit ${ab.label}`}
+                  className={`group flex min-w-0 min-h-[32px] text-left ${narrow ? 'flex-col items-start justify-end gap-0' : 'items-end gap-1.5'}`}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0 max-w-full">
+                    {isActive && <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" aria-hidden />}
+                    <span
+                      className={`text-[11px] font-semibold truncate transition-colors ${
+                        isActive ? 'text-red-600' : 'text-[#475569] group-hover:text-[#0f172a]'
+                      }`}
+                    >
+                      {ab.label}
+                    </span>
+                  </span>
+                  <span className={`text-[10px] font-mono text-[#94a3b8] shrink-0 tabular-nums ${narrow ? '' : 'ml-auto'}`}>
+                    {ab.width} × {ab.height}
+                  </span>
+                </button>
+                <div
+                  className={`rounded-[1px] transition-shadow ${
+                    isActive
+                      ? 'ring-2 ring-red-500 ring-offset-2 ring-offset-workspace'
+                      : 'cursor-pointer hover:ring-2 hover:ring-[#94a3b8]/70 hover:ring-offset-2 hover:ring-offset-workspace'
+                  }`}
+                >
+                  <BoardStage
+                    board={ab}
+                    isActive={isActive}
+                    zoom={zoom}
+                    registerStage={registerStage}
+                  />
+                </div>
               </div>
-              <BoardStage
-                board={ab}
-                isActive={activeArtboardId === ab.id}
-                zoom={zoom}
-                registerStage={registerStage}
-              />
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : (
         /* Focused single-size view */

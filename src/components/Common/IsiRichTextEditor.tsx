@@ -79,14 +79,14 @@ const ToolButton: React.FC<{
         onMouseDown={(e) => e.preventDefault()}
         onClick={onClick}
         className={`p-1 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${
-            active ? 'bg-red-500/20 text-red-300' : 'text-gray-400 hover:bg-[#26262f] hover:text-gray-100'
+            active ? 'bg-red-500/20 text-red-300' : 'text-gray-400 hover:bg-ui-650 hover:text-gray-50'
         }`}
     >
         {children}
     </button>
 );
 
-const Divider = () => <span className="w-px h-4 bg-[#2a2a35] mx-0.5" aria-hidden />;
+const Divider = () => <span className="w-px h-4 bg-ui-600 mx-0.5" aria-hidden />;
 
 export const IsiRichTextEditor: React.FC<IsiRichTextEditorProps> = ({
     value,
@@ -337,10 +337,10 @@ export const IsiRichTextEditor: React.FC<IsiRichTextEditorProps> = ({
     const visual = mode === 'visual';
 
     return (
-        <div className="rounded-lg border border-[#2a2a35] bg-[#1a1a21] overflow-hidden focus-within:border-red-500/70">
+        <div className="rounded-lg border border-ui-600 bg-ui-800 overflow-hidden focus-within:border-red-500/70">
             <style>{EDITOR_CSS}</style>
 
-            <div className="flex flex-wrap items-center gap-0.5 px-1.5 py-1 border-b border-[#2a2a35] bg-[#15151c]">
+            <div className="flex flex-wrap items-center gap-0.5 px-1.5 py-1 border-b border-ui-600 bg-ui-850">
                 <ToolButton title="Bold (Ctrl+B)" active={formats.bold} disabled={!visual} onClick={() => exec('bold')}>
                     <Bold size={14} />
                 </ToolButton>
@@ -358,7 +358,7 @@ export const IsiRichTextEditor: React.FC<IsiRichTextEditorProps> = ({
                 </ToolButton>
                 <label
                     title="Text colour"
-                    className={`relative p-1 rounded flex items-center ${visual ? 'text-gray-400 hover:bg-[#26262f] hover:text-gray-100 cursor-pointer' : 'opacity-30 cursor-not-allowed'}`}
+                    className={`relative p-1 rounded flex items-center ${visual ? 'text-gray-400 hover:bg-ui-650 hover:text-gray-100 cursor-pointer' : 'opacity-30 cursor-not-allowed'}`}
                     onMouseDown={() => {
                         const range = selectionInEditor();
                         if (range) savedRange.current = range.cloneRange();
@@ -392,7 +392,7 @@ export const IsiRichTextEditor: React.FC<IsiRichTextEditorProps> = ({
                     disabled={!visual}
                     value={LINE_HEIGHTS.includes(formats.lineHeight) ? formats.lineHeight : ''}
                     onChange={(e) => applyLineHeight(e.target.value)}
-                    className="h-6 ml-0.5 rounded bg-[#1a1a21] border border-[#2a2a35] text-[10px] text-gray-300 px-1 focus:outline-none focus:border-red-500 disabled:opacity-30"
+                    className="h-6 ml-0.5 rounded bg-ui-800 border border-ui-600 text-[10px] text-gray-300 px-1 focus:outline-none focus:border-red-500 disabled:opacity-30"
                 >
                     <option value="">Line: Default</option>
                     {LINE_HEIGHTS.map((value) => (
@@ -428,7 +428,7 @@ export const IsiRichTextEditor: React.FC<IsiRichTextEditorProps> = ({
                         setMode(visual ? 'html' : 'visual');
                     }}
                     className={`ml-auto flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                        visual ? 'text-gray-400 hover:bg-[#26262f] hover:text-gray-100' : 'bg-red-500/20 text-red-300'
+                        visual ? 'text-gray-400 hover:bg-ui-650 hover:text-gray-50' : 'bg-red-500/20 text-red-300'
                     }`}
                 >
                     <CodeXml size={12} />
@@ -437,7 +437,7 @@ export const IsiRichTextEditor: React.FC<IsiRichTextEditorProps> = ({
             </div>
 
             {linkOpen && visual && (
-                <div className="flex items-center gap-1 px-1.5 py-1 border-b border-[#2a2a35] bg-[#15151c]">
+                <div className="flex items-center gap-1 px-1.5 py-1 border-b border-ui-600 bg-ui-850">
                     <input
                         ref={linkInputRef}
                         type="text"
@@ -455,13 +455,13 @@ export const IsiRichTextEditor: React.FC<IsiRichTextEditorProps> = ({
                             }
                         }}
                         placeholder="https://… or www.fda.gov/medwatch"
-                        className="flex-1 min-w-0 bg-[#1a1a21] border border-[#2a2a35] rounded px-2 py-1 text-xs text-gray-100 focus:border-red-500 focus:outline-none"
+                        className="flex-1 min-w-0 bg-ui-800 border border-ui-600 rounded px-2 py-1 text-xs text-gray-100 focus:border-red-500 focus:outline-none"
                     />
                     <button
                         type="button"
                         title="Apply link"
                         onClick={applyLink}
-                        className="p-1 rounded text-emerald-400 hover:bg-[#26262f]"
+                        className="p-1 rounded text-emerald-400 hover:bg-ui-650"
                     >
                         <Check size={14} />
                     </button>
@@ -469,7 +469,7 @@ export const IsiRichTextEditor: React.FC<IsiRichTextEditorProps> = ({
                         type="button"
                         title="Cancel"
                         onClick={() => { setLinkOpen(false); restoreSelection(); }}
-                        className="p-1 rounded text-gray-400 hover:bg-[#26262f]"
+                        className="p-1 rounded text-gray-400 hover:bg-ui-650"
                     >
                         <X size={14} />
                     </button>
@@ -521,7 +521,7 @@ export const IsiRichTextEditor: React.FC<IsiRichTextEditorProps> = ({
                         }
                     }}
                     spellCheck={false}
-                    className="block w-full px-3 py-2 text-xs font-mono text-gray-100 bg-[#1a1a21] resize-y focus:outline-none"
+                    className="block w-full px-3 py-2 text-xs font-mono text-gray-100 bg-ui-800 resize-y focus:outline-none"
                     style={{ minHeight, maxHeight: Math.max(maxHeight, minHeight) }}
                     placeholder="<p>ISI HTML…</p>"
                 />

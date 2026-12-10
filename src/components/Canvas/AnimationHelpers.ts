@@ -2,7 +2,7 @@ import gsap from 'gsap';
 import Konva from 'konva';
 import type { DesignElement, AnimationKeyframe } from '../../store/designStore';
 import { setLivePlayhead } from '../../utils/livePlayhead';
-import { getElementBaseState, getElementKeyframes, getElementTransformOffset, getLoopPlays, presetToKeyframes } from '../../utils/keyframes';
+import { getElementBaseState, getElementKeyframes, getElementTransformOffset, getLoopPlays, getSpinPlan, presetToKeyframes } from '../../utils/keyframes';
 
 // Registry of per-board master-timeline seek callbacks so the Timeline can drive
 // every visible artboard's canvas at 60fps without forcing a global store update
@@ -42,10 +42,19 @@ export const buildElementTimeline = (
 
     const blurProxy = { val: base.blur || 0 };
 
+    // A spin (el.spin) plays on top of the keyframes: the keyframe rotation
+    // and the spin angle are tweened separately and summed on every update,
+    // so the element keeps turning while it moves / scales / fades. Isolated
+    // preset previews (customFrames) leave the spin out.
+    const spin = customFrames && customFrames.length > 0 ? null : getSpinPlan(el, totalDuration);
+    const rotProxy = { val: base.rotation || 0 };
+    const spinProxy = { val: 0 };
+
     const timeline = gsap.timeline({
         defaults: { overwrite: 'auto' },
         smoothChildTiming: true,
         onUpdate: () => {
+            if (spin) node.rotation(rotProxy.val + spinProxy.val);
             const layer = node.getLayer();
             layer?.batchDraw();
         },
@@ -95,11 +104,25 @@ export const buildElementTimeline = (
     // (fill backwards) so the element never flashes its resting state
     // first and then replays the entrance -- that flash+replay was the
     // reported "animation happens twice" bug.
+    rotProxy.val = initial.rotation;
     if (preHidden) {
         timeline.set(node, { ...initial, immediateRender: true }, 0);
         timeline.to(node, { ...initial, duration: first.time, ease: 'none' }, 0);
     } else {
         timeline.set(node, initial, 0);
+    }
+    if (spin) {
+        timeline.set(rotProxy, { val: initial.rotation }, 0);
+        timeline.set(spinProxy, { val: 0 }, 0);
+        timeline.to(spinProxy, { val: spin.degrees, duration: spin.end - spin.start, ease: 'none', immediateRender: false }, spin.start);
+        if (spin.stopEnd > spin.end) {
+            timeline.to(spinProxy, {
+                val: spin.degrees + spin.stopDegrees,
+                duration: spin.stopEnd - spin.end,
+                ease: 'power1.out',
+                immediateRender: false,
+            }, spin.end);
+        }
     }
 
     let cursor = 0;
@@ -129,7 +152,14 @@ export const buildElementTimeline = (
         if (kf.x !== undefined) vars.x = kf.x;
         if (kf.y !== undefined) vars.y = kf.y;
         if (kf.opacity !== undefined) vars.opacity = kf.opacity / 100;
-        if (kf.rotation !== undefined) vars.rotation = kf.rotation;
+        if (kf.rotation !== undefined) {
+            if (spin) {
+                // Summed with the spin angle in the timeline's onUpdate.
+                timeline.to(rotProxy, { val: kf.rotation, duration: dur, ease, immediateRender: false }, cursor);
+            } else {
+                vars.rotation = kf.rotation;
+            }
+        }
         if (kf.scaleX !== undefined) vars.scaleX = kf.scaleX;
         if (kf.scaleY !== undefined) vars.scaleY = kf.scaleY;
         if (kf.letterSpacing !== undefined && 'letterSpacing' in (node as any)) {

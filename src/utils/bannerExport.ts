@@ -1,7 +1,7 @@
 import type { AnimationKeyframe } from '../store/designStore';
 import { CLICK_TAG_NAMES } from '../store/designStore';
 import type { ClickTagName, DesignElement, LinkClickTag, LinkTarget } from '../store/designStore';
-import type { ElementBaseState } from './keyframes';
+import type { ElementBaseState, SpinPlan } from './keyframes';
 import { getLoopPlays } from './keyframes';
 
 /**
@@ -242,6 +242,37 @@ export const buildElementAnimationCss = ({
         durationMs: Math.max(1, Math.round(span * 1000)),
         initialHidden: firstOpacity / 100 < 0.02,
     };
+};
+
+/**
+ * `@keyframes` for an element's continuous spin (see `getSpinPlan`). It runs
+ * on the element INSIDE its motion wrapper, so it turns the element while the
+ * wrapper's own animation moves / scales / fades it. Like the main animation
+ * the percentages are absolute master-timeline positions.
+ */
+export const buildSpinAnimationCss = (opts: {
+    id: string;
+    plan: SpinPlan;
+    totalDuration: number;
+}): { animationName: string; css: string[]; durationMs: number } => {
+    const { id, plan } = opts;
+    const span = opts.totalDuration > 0 ? opts.totalDuration : Math.max(plan.stopEnd, 0.001);
+    const animationName = 'spin-' + id;
+    const pct = (t: number) => ((Math.min(t, span) / span) * 100).toFixed(2) + '%';
+    const deg = (d: number) => 'transform: rotate(' + Number(d.toFixed(3)) + 'deg);';
+    const final = plan.degrees + plan.stopDegrees;
+    const css = ['@keyframes ' + animationName + ' {'];
+    css.push('  0.00% { ' + deg(0) + ' animation-timing-function: linear; }');
+    if (plan.start > 0) css.push('  ' + pct(plan.start) + ' { ' + deg(0) + ' animation-timing-function: linear; }');
+    if (plan.stopEnd > plan.end) {
+        css.push('  ' + pct(plan.end) + ' { ' + deg(plan.degrees) + ' animation-timing-function: ' + gsapEaseToCss('power1.out') + '; }');
+        css.push('  ' + pct(plan.stopEnd) + ' { ' + deg(final) + ' }');
+    } else {
+        css.push('  ' + pct(plan.end) + ' { ' + deg(plan.degrees) + ' }');
+    }
+    if ((plan.stopEnd / span) * 100 < 99.995) css.push('  100.00% { ' + deg(final) + ' }');
+    css.push('}');
+    return { animationName, css, durationMs: Math.max(1, Math.round(span * 1000)) };
 };
 
 /**

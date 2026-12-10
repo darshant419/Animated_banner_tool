@@ -56,10 +56,10 @@ export const SaveTemplateDialog: React.FC<SaveTemplateDialogProps> = ({
         <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60" onClick={handleClose}>
             <form
                 onSubmit={handleSubmit}
-                className="bg-[#15151c] border border-[#2a2a35] rounded-xl shadow-2xl w-[440px] max-w-[92vw]"
+                className="bg-ui-850 border border-ui-600 rounded-xl shadow-2xl w-[440px] max-w-[92vw]"
                 onClick={(e) => e.stopPropagation()}
             >
-                <div className="flex items-center justify-between px-5 py-4 border-b border-[#232330]">
+                <div className="flex items-center justify-between px-5 py-4 border-b border-ui-700">
                     <div className="flex items-center gap-2">
                         <Bookmark size={16} className="text-red-500" />
                         <div>
@@ -69,7 +69,7 @@ export const SaveTemplateDialog: React.FC<SaveTemplateDialogProps> = ({
                             </p>
                         </div>
                     </div>
-                    <button type="button" onClick={handleClose} className="text-gray-400 hover:text-white">
+                    <button type="button" onClick={handleClose} className="text-gray-400 hover:text-gray-50">
                         <X size={16} />
                     </button>
                 </div>
@@ -83,7 +83,7 @@ export const SaveTemplateDialog: React.FC<SaveTemplateDialogProps> = ({
                             value={name}
                             onChange={(e) => setName(e.target.value)}
                             placeholder="e.g. EMR launch 300x250"
-                            className="w-full border border-[#2a2a35] rounded-md px-3 py-2 text-sm bg-[#1a1a21] text-gray-100 focus:border-red-500 focus:outline-none"
+                            className="w-full border border-ui-600 rounded-md px-3 py-2 text-sm bg-ui-800 text-gray-100 focus:border-red-500 focus:outline-none"
                         />
                     </div>
                     <div>
@@ -93,7 +93,7 @@ export const SaveTemplateDialog: React.FC<SaveTemplateDialogProps> = ({
                             list="template-category-suggestions"
                             value={category}
                             onChange={(e) => setCategory(e.target.value)}
-                            className="w-full border border-[#2a2a35] rounded-md px-3 py-2 text-sm bg-[#1a1a21] text-gray-100 focus:border-red-500 focus:outline-none"
+                            className="w-full border border-ui-600 rounded-md px-3 py-2 text-sm bg-ui-800 text-gray-100 focus:border-red-500 focus:outline-none"
                         />
                         <datalist id="template-category-suggestions">
                             {CATEGORY_SUGGESTIONS.map((c) => (
@@ -108,13 +108,13 @@ export const SaveTemplateDialog: React.FC<SaveTemplateDialogProps> = ({
                             onChange={(e) => setDescription(e.target.value)}
                             rows={2}
                             placeholder="When should this template be reused?"
-                            className="w-full border border-[#2a2a35] rounded-md px-3 py-2 text-sm bg-[#1a1a21] text-gray-100 focus:border-red-500 focus:outline-none resize-none"
+                            className="w-full border border-ui-600 rounded-md px-3 py-2 text-sm bg-ui-800 text-gray-100 focus:border-red-500 focus:outline-none resize-none"
                         />
                     </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-[#232330]">
-                    <button type="button" onClick={handleClose} className="px-3 py-1.5 text-sm text-gray-400 hover:bg-[#26262f] rounded-md">
+                <div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-ui-700">
+                    <button type="button" onClick={handleClose} className="px-3 py-1.5 text-sm text-gray-400 hover:bg-ui-650 rounded-md">
                         Cancel
                     </button>
                     <button

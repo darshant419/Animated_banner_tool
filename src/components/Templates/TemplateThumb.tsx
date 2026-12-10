@@ -35,7 +35,7 @@ export const TemplateThumb: React.FC<TemplateThumbProps> = ({
 
     return (
         <div
-            className="rounded-md overflow-hidden relative border border-white/10 shadow-sm shrink-0 bg-[#1a1a21]"
+            className="rounded-md overflow-hidden relative border border-overlay/10 shadow-sm shrink-0 bg-ui-800"
             style={{ width: w, height: h }}
         >
             {thumbnailUrl ? (
@@ -64,7 +64,7 @@ export const TemplateThumb: React.FC<TemplateThumbProps> = ({
                 </>
             )}
             {animated && (
-                <span className="absolute top-1 right-1 bg-[#15151c]/90 rounded px-1 py-0.5 flex items-center gap-0.5 text-[7px] font-semibold text-red-500 shadow-sm">
+                <span className="absolute top-1 right-1 bg-ui-850/90 rounded px-1 py-0.5 flex items-center gap-0.5 text-[7px] font-semibold text-red-500 shadow-sm">
                     <Film size={8} /> ANIM
                 </span>
             )}

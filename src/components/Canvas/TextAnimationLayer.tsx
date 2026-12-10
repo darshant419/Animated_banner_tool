@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { DesignElement } from '../../store/designStore';
 import { sanitizeRichText } from '../../utils/richText';
+import { getTextShadowCss } from '../../utils/imageEffects';
 import {
     attachTextAnimation,
     ensureTextAnimationCss,
@@ -79,6 +80,7 @@ export const TextAnimationLayer = React.memo(function TextAnimationLayer({
         <div
             ref={setBox}
             aria-hidden="true"
+            data-rich-text
             className="absolute"
             style={{
                 left: el.x - offsetX,
@@ -97,6 +99,7 @@ export const TextAnimationLayer = React.memo(function TextAnimationLayer({
                 textAlign: el.textAlign || 'left',
                 lineHeight: el.lineHeight || 1.2,
                 letterSpacing: `${el.letterSpacing || 0}px`,
+                textShadow: getTextShadowCss(el) || undefined,
                 whiteSpace: 'pre-wrap',
                 overflowWrap: 'break-word',
                 transform: `rotate(${el.rotation || 0}deg) scale(${el.scaleX || 1}, ${el.scaleY || 1})`,

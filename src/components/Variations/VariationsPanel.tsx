@@ -3,6 +3,7 @@ import { Stage, Layer, Rect, Circle, Line, Text, Image as KonvaImage, Path } fro
 import { useDesignStore, reflowElements, type DesignElement } from '../../store/designStore';
 import { ISIScroll } from '../Canvas/ISIScroll';
 import { getKonvaFillProps, getLineDash } from '../../utils/shapeFill';
+import { getKonvaCrop } from '../../utils/imageCrop';
 
 // Image loader for normal canvas rendering.
 // crossOrigin is NOT set here so that images render correctly from any source.
@@ -27,7 +28,7 @@ function useImageWithCrossOrigin(src: string): [HTMLImageElement | null] {
 
 const URLImage = ({ image, ...props }: any) => {
  const [img] = useImageWithCrossOrigin(image.src);
- return <KonvaImage image={img} {...props} />;
+ return <KonvaImage image={img} crop={getKonvaCrop(image, img || undefined)} {...props} />;
 };
 
 const VariationThumbnail = ({
@@ -61,10 +62,10 @@ const VariationThumbnail = ({
  <span className="text-gray-500">{width}x{height}</span>
  </div>
  <div
- className={`bg-[#1a1a21] border rounded-lg p-4 flex items-center justify-center cursor-pointer transition-all group- ${active ? 'border-red-500 ring-1 ring-red-500/30' : 'border-[#232330] '}`}
+ className={`bg-ui-800 border rounded-lg p-4 flex items-center justify-center cursor-pointer transition-all group- ${active ? 'border-red-500 ring-1 ring-red-500/30' : 'border-ui-700 '}`}
  onClick={onSelect}
  >
- <div style={{ width: previewW, height: previewH }} className="shadow-md bg-[#15151c] overflow-hidden rounded relative">
+ <div style={{ width: previewW, height: previewH }} className="shadow-md bg-ui-850 overflow-hidden rounded relative">
  <Stage width={previewW} height={previewH} scaleX={scale} scaleY={scale}>
  <Layer>
  <Rect width={width} height={height} fill="#ffffff" />
@@ -148,8 +149,8 @@ export const VariationsPanel: React.FC = () => {
  } = useDesignStore();
 
  return (
- <div className="w-80 bg-[#15151c] border-r border-[#2a2a35] flex flex-col h-full z-10 overflow-y-auto">
- <div className="p-4 border-b border-[#232330] bg-[#1a1a21]/50">
+ <div className="w-80 bg-ui-850 border-r border-ui-600 flex flex-col h-full z-10 overflow-y-auto">
+ <div className="p-4 border-b border-ui-700 bg-ui-800/50">
  <h2 className="text-sm font-semibold text-gray-100">Multi-size Preview</h2>
  <p className="text-xs text-gray-500 mt-1">Smart-resize preview across all artboards</p>
  </div>

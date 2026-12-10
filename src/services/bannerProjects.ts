@@ -3,6 +3,7 @@ import { useDesignStore, type DesignState } from '../store/designStore';
 import { getTemplateById } from '../templates/emrTemplates';
 import { collectBannerImageUrls } from '../utils/bannerImages';
 import { saveProjectToFirestore, type FirebaseProject } from './projectService';
+import { isBrandType, normalizeClientName, type ProjectFolder } from './projectFolders';
 
 export type ProjectSavePayload = Omit<FirebaseProject, 'id' | 'createdAt' | 'updatedAt'> & {
     id?: string;
@@ -86,10 +87,15 @@ export const applyStarterDesign = (mode: AppMode): void => {
  * named `name`, and points the store at it. From then on every edit auto-saves
  * into this project and uploaded images go to its own folder.
  */
-export const createBannerProject = async (mode: AppMode, name: string): Promise<string> => {
+export const createBannerProject = async (mode: AppMode, name: string, folder: ProjectFolder = {}): Promise<string> => {
     const store = useDesignStore.getState();
     store.setProjectName(name.trim() || 'Untitled Banner');
-    const payload = buildProjectPayload({ ...useDesignStore.getState(), projectId: null }, mode);
+    const payload: ProjectSavePayload = {
+        ...buildProjectPayload({ ...useDesignStore.getState(), projectId: null }, mode),
+        // Where the project lives: client → branded / unbranded (see projectFolders).
+        client: folder.client ? normalizeClientName(folder.client) || undefined : undefined,
+        brandType: isBrandType(folder.brandType) ? folder.brandType : undefined,
+    };
     const id = await saveProjectToFirestore(payload);
     const now = Date.now();
     useDesignStore.setState({ projectId: id, lastSavedAt: now, hasUnsavedChanges: false, saveError: null });

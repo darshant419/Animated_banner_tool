@@ -94,7 +94,7 @@ export const DashboardPage: React.FC = () => {
                             <button
                                 key={stat.label}
                                 onClick={() => navigate(stat.path)}
-                                className="group bg-[#15151c] border border-[#2a2a35] rounded-xl p-5 text-left hover:border-red-500/60 transition"
+                                className="group bg-ui-850 border border-ui-600 rounded-xl p-5 text-left hover:border-red-500/60 transition"
                             >
                                 <div className="flex items-center justify-between">
                                     <span className="w-9 h-9 rounded-lg bg-red-500/10 text-red-400 flex items-center justify-center">
@@ -113,7 +113,7 @@ export const DashboardPage: React.FC = () => {
 
                 <div className="mt-8 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-6">
                     {/* Recent banners */}
-                    <div className="bg-[#15151c] border border-[#2a2a35] rounded-xl p-5 h-fit">
+                    <div className="bg-ui-850 border border-ui-600 rounded-xl p-5 h-fit">
                         <div className="flex items-center justify-between">
                             <h2 className="text-sm font-semibold text-gray-100">Recent banners</h2>
                             <button
@@ -144,7 +144,7 @@ export const DashboardPage: React.FC = () => {
                                     <button
                                         key={project.id}
                                         onClick={() => navigate(`/banners/${project.id}`)}
-                                        className="group flex items-center gap-3 p-2.5 rounded-lg border border-[#232330] bg-[#1a1a21] hover:border-red-500/60 transition text-left"
+                                        className="group flex items-center gap-3 p-2.5 rounded-lg border border-ui-700 bg-ui-800 hover:border-red-500/60 transition text-left"
                                     >
                                         <TemplateThumb
                                             width={project.canvasWidth}
@@ -169,7 +169,7 @@ export const DashboardPage: React.FC = () => {
                     </div>
 
                     <div className="space-y-6">
-                        <div className="bg-[#15151c] border border-[#2a2a35] rounded-xl p-5">
+                        <div className="bg-ui-850 border border-ui-600 rounded-xl p-5">
                             <div className="flex items-center justify-between">
                                 <h2 className="text-sm font-semibold text-gray-100">Your templates</h2>
                                 <button
@@ -190,7 +190,7 @@ export const DashboardPage: React.FC = () => {
                                             <button
                                                 key={template.id}
                                                 onClick={() => startFromBuiltIn(template)}
-                                                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-[#232330] bg-[#1a1a21] text-left hover:border-red-500/60 transition"
+                                                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-ui-700 bg-ui-800 text-left hover:border-red-500/60 transition"
                                             >
                                                 <Play size={12} className="text-red-400 shrink-0" />
                                                 <span className="text-[12px] text-gray-200 truncate">{template.name}</span>
@@ -207,7 +207,7 @@ export const DashboardPage: React.FC = () => {
                                         <li key={template.id}>
                                             <button
                                                 onClick={() => handleUseTemplate(template.id)}
-                                                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg border border-[#232330] bg-[#1a1a21] text-left hover:border-red-500/60 transition"
+                                                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg border border-ui-700 bg-ui-800 text-left hover:border-red-500/60 transition"
                                             >
                                                 <Bookmark size={13} className="text-red-400 shrink-0" />
                                                 <span className="min-w-0 flex-1">
@@ -224,7 +224,7 @@ export const DashboardPage: React.FC = () => {
                             )}
                         </div>
 
-                        <div className="bg-[#15151c] border border-[#2a2a35] rounded-xl p-5">
+                        <div className="bg-ui-850 border border-ui-600 rounded-xl p-5">
                             <div className="flex items-center justify-between">
                                 <h2 className="text-sm font-semibold text-gray-100">Recent images</h2>
                                 <button
@@ -246,7 +246,7 @@ export const DashboardPage: React.FC = () => {
                                             src={asset.downloadUrl}
                                             alt={asset.name}
                                             title={asset.name}
-                                            className="aspect-square w-full object-cover rounded-md border border-[#232330]"
+                                            className="aspect-square w-full object-cover rounded-md border border-ui-700"
                                             loading="lazy"
                                         />
                                     ))}
