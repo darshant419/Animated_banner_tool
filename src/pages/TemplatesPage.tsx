@@ -292,6 +292,7 @@ export const TemplatesPage: React.FC = () => {
                                     height={template.height}
                                     accent={template.accent || '#006937'}
                                     animated={template.mode === 'animated'}
+                                    thumbnailUrl={template.thumbnail}
                                     maxHeight={110}
                                 />
                                 <div className="flex-1 min-w-0">

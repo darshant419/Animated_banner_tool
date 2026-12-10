@@ -1,40 +1,11 @@
 import React from 'react';
-import { CheckCircle, Film, LayoutTemplate } from 'lucide-react';
+import { CheckCircle, LayoutTemplate } from 'lucide-react';
+import { TemplateThumb } from '../Templates/TemplateThumb';
 import { useDesignStore } from '../../store/designStore';
 import { BANNER_TEMPLATES } from '../../templates/emrTemplates';
 
 const CATEGORIES = ['All', ...Array.from(new Set(BANNER_TEMPLATES.map((t) => t.category)))];
 
-const TemplateThumb: React.FC<{ width: number; height: number; accent: string; animated: boolean }> = ({ width, height, accent, animated }) => {
- const ratio = height / width;
- const maxH = 120;
- const w = Math.min(240, maxH / ratio);
- const h = Math.min(maxH, w * ratio);
- const isiPct = 35;
- return (
- <div
- className="rounded-md overflow-hidden relative border border-overlay/10 shadow-sm shrink-0"
- style={{ width, height: h, background: 'linear-gradient(135deg, #e2e8f0, #f8fafc)' }}
- >
- <div className="absolute inset-0 flex items-center justify-center" style={{ top: 0, height: `${100 - isiPct}%` }}>
- <span className="text-[8px] font-semibold px-2 py-0.5 rounded-full" style={{ background: `${accent}22`, color: accent }}>
- {width}×{height}
- </span>
- </div>
- <div
- className="absolute inset-x-0 bottom-0 flex items-center px-2 text-[7px] text-gray-500"
- style={{ height: `${isiPct}%`, background: '#f1f5f9', borderTop: `2px solid ${accent}` }}
- >
- <span className="truncate">ISI scroll area</span>
- </div>
- {animated && (
- <span className="absolute top-1 right-1 bg-ui-850/90 rounded px-1 py-0.5 flex items-center gap-0.5 text-[7px] font-semibold text-red-500 shadow-sm">
- <Film size={8} /> ANIM
- </span>
- )}
- </div>
- );
-};
 
 export const TemplatesPanel: React.FC = () => {
  const { loadTemplate } = useDesignStore();
@@ -85,6 +56,9 @@ export const TemplatesPanel: React.FC = () => {
  height={template.height}
  accent={template.accent || '#006937'}
  animated={template.mode === 'animated'}
+ thumbnailUrl={template.thumbnail}
+ maxHeight={90}
+ maxWidth={120}
  />
  <div className="flex-1 min-w-0">
  <h3 className="text-[13px] font-semibold text-gray-50 leading-tight">{template.name}</h3>

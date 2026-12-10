@@ -409,6 +409,50 @@ export const getRestingElement = (el: DesignElement): DesignElement => {
     return first && first.time <= 0.04 ? elementAfterFrames(el, [first]) : el;
 };
 
+export interface DesignPose {
+    state: ElementBaseState;
+    /**
+     * The hand-set keyframe the pose comes from, when it is not the one at 0s:
+     * canvas edits made while the pose is shown go to that keyframe.
+     */
+    keyframeId?: string;
+}
+
+/**
+ * How a layer is shown while designing (paused at 0s): every layer at once, at
+ * rest, so text and pictures with transitions can be seen and edited even when
+ * their animation starts them hidden.
+ *
+ * - Presets (entrance, exit, timed blocks): the element's own resting state.
+ * - Hand-set keyframes after an entrance: where the entrance lands.
+ * - Hand-set keyframes alone: the first keyframe at which the layer is fully
+ *   shown, i.e. at its highest opacity and, when the canvas size is given, on
+ *   the canvas. A fade / zoom in made of keyframes, or a slide in from off the
+ *   banner, is therefore shown where it arrives.
+ *
+ * A layer whose own opacity is 0 (or that never becomes visible) stays hidden.
+ */
+export const getDesignPose = (el: DesignElement, canvas?: { width: number; height: number }): DesignPose => {
+    const frames = el.anim?.keyframes?.length ? [...el.anim.keyframes].sort((a, b) => a.time - b.time) : [];
+    if (frames.length === 0 || getKeyframeOffset(el) > 0) return { state: getElementBaseState(getRestingElement(el)) };
+    const states = frames.map((_, i) => getElementBaseState(elementAfterFrames(el, frames.slice(0, i + 1))));
+    const opacityOf = (s: ElementBaseState) => s.opacity ?? 100;
+    const peak = Math.max(...states.map(opacityOf));
+    const onCanvas = (s: ElementBaseState) => {
+        if (!canvas) return true;
+        const w = (Number(el.width) || 0) * Math.abs(s.scaleX || 1);
+        const h = (Number(el.height) || 0) * Math.abs(s.scaleY || 1);
+        const { offsetX, offsetY } = getElementTransformOffset(el);
+        const left = s.x - offsetX * Math.abs(s.scaleX || 1);
+        const top = s.y - offsetY * Math.abs(s.scaleY || 1);
+        return left < canvas.width && top < canvas.height && left + w > 0 && top + h > 0;
+    };
+    let i = states.findIndex((s) => opacityOf(s) === peak && opacityOf(s) > 0 && onCanvas(s));
+    if (i < 0) i = states.findIndex((s) => opacityOf(s) === peak && opacityOf(s) > 0);
+    if (i < 0) return { state: states[0] };
+    return frames[i].time <= 0.04 ? { state: states[i] } : { state: states[i], keyframeId: frames[i].id };
+};
+
 /**
  * Returns the effective keyframes for an element:
  * entrance animation (optional) + explicit/preset main animation +

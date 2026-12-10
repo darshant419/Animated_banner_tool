@@ -12,6 +12,8 @@ export type BannerTemplate = {
     width: number;
     height: number;
     totalDuration: number;
+    /** Picture of the finished banner for template cards (falls back to a schematic). */
+    thumbnail?: string;
     /** Replay the banner when it ends (default true). */
     loop?: boolean;
     elements: DesignElement[];

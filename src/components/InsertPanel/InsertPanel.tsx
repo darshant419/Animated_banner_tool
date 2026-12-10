@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { useDesignStore, type DesignElement } from '../../store/designStore';
 import { EMR_ISI_TEXT } from '../../templates/emrTemplates';
-import { getSafeElementPosition } from '../../utils/canvasPosition';
+import { fitMediaToCanvas, getSafeElementPosition } from '../../utils/canvasPosition';
 import { uploadAndSaveAsset } from '../../services/assetService';
 
 interface InsertPanelProps {
@@ -107,6 +107,7 @@ export const InsertPanel: React.FC<InsertPanelProps> = ({ onClose }) => {
             type: preset.type,
             width: preset.width,
             height: preset.height,
+            transformOrigin: preset.transformOrigin,
         });
         addElement({ id: Date.now().toString(), ...preset, x, y });
     };
@@ -119,8 +120,9 @@ export const InsertPanel: React.FC<InsertPanelProps> = ({ onClose }) => {
             const savedAsset = await uploadAndSaveAsset(file, undefined, projectId || undefined);
             const img = new Image();
             img.onload = () => {
-                const width = img.naturalWidth || img.width || 300;
-                const height = img.naturalHeight || img.height || 200;
+                const naturalWidth = img.naturalWidth || img.width || 300;
+                const naturalHeight = img.naturalHeight || img.height || 200;
+                const { width, height } = fitMediaToCanvas(naturalWidth, naturalHeight, canvasWidth, canvasHeight);
                 const { x, y } = getSafeElementPosition(canvasWidth, canvasHeight, { type: 'image', width, height });
                 addElement({
                     id: Date.now().toString(),
@@ -130,8 +132,8 @@ export const InsertPanel: React.FC<InsertPanelProps> = ({ onClose }) => {
                     y,
                     width,
                     height,
-                    naturalWidth: width,
-                    naturalHeight: height,
+                    naturalWidth,
+                    naturalHeight,
                     src: savedAsset.downloadUrl,
                 });
             };

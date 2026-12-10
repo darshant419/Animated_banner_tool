@@ -12,7 +12,7 @@ import { ISIScroll } from './ISIScroll';
 import { ISIOverlay } from './ISIOverlay';
 import { InlineTextEditor } from './InlineTextEditor';
 import { buildMasterTimeline, registerMasterSeeker, unregisterMasterSeeker } from './AnimationHelpers';
-import { getElementBaseState, getElementTransformOffset, getKeyframeOffset, getRestingElement } from '../../utils/keyframes';
+import { getDesignPose, getElementTransformOffset, getKeyframeOffset } from '../../utils/keyframes';
 import { getPiStripStyle } from '../../utils/bannerExport';
 import { buildBannerPackage, zipBannerPackage } from '../../utils/bannerPackage';
 import { buildClickTagPlanForElements, linkKey } from '../../utils/bannerExport';
@@ -629,6 +629,23 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
   const richTextRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [canvasOffset, setCanvasOffset] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
   const masterRef = useRef<gsap.core.Timeline | null>(null);
+  // True while the nodes show the design poses instead of the timeline's frame.
+  const designPosesShown = useRef(false);
+  /**
+   * Seeks the board's timeline. After the design poses were shown, GSAP still
+   * believes the nodes are on the 0s frame and would leave every layer whose
+   * animation starts later as posed; running to the end and back re-renders
+   * every tween so the nodes show the real frame again.
+   */
+  const seekMaster = useCallback((t: number) => {
+    const master = masterRef.current;
+    if (!master) return;
+    if (designPosesShown.current) {
+      designPosesShown.current = false;
+      master.seek(master.duration(), false);
+    }
+    master.seek(t, false);
+  }, []);
   const [guides, setGuides] = useState<{ x?: number, y?: number }[]>([]);
   const [editingText, setEditingText] = useState<{ id: string } | null>(null);
   const [editingISI, setEditingISI] = useState<{ id: string; header: string; html: string } | null>(null);
@@ -711,6 +728,9 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
 
   // Nodes the current master timeline drives, and a counter that rebuilds it.
   const timelineNodes = useRef<Set<Konva.Node> | null>(null);
+  // Design view (paused at 0s): element id -> keyframe its shown pose comes from.
+  const designTargets = useRef(new Map<string, string>());
+  const applyDesignPosesRef = useRef<() => void>(() => {});
   const rebuildQueued = useRef(false);
   const [nodeEpoch, setNodeEpoch] = useState(0);
 
@@ -982,7 +1002,8 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     if (selectionRef.current.length >= 2 && selectionRef.current.includes(e.target.id())) return;
     const id = e.target.id();
     const el = elements.find((item) => item.id === id);
-    const targetKf = keyframeTarget(id, selectedKeyframe, autoKeyframe);
+    // In the design view a layer shown at a later keyframe edits that keyframe.
+    const targetKf = keyframeTarget(id, selectedKeyframe, autoKeyframe) ?? designTargets.current.get(id);
     const hasKfAtPlayhead = hasKeyframeAt(el, playheadTime);
     const isKf = Boolean(targetKf || (autoKeyframe && (playheadTime >= 0 || hasKfAtPlayhead)));
 
@@ -1007,7 +1028,8 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     const node = e.target;
     const id = node.id();
     const el = elements.find((item) => item.id === id);
-    const targetKf = keyframeTarget(id, selectedKeyframe, autoKeyframe);
+    // In the design view a layer shown at a later keyframe edits that keyframe.
+    const targetKf = keyframeTarget(id, selectedKeyframe, autoKeyframe) ?? designTargets.current.get(id);
     const hasKfAtPlayhead = hasKeyframeAt(el, playheadTime);
     const isKf = Boolean(targetKf || (autoKeyframe && (playheadTime >= 0 || hasKfAtPlayhead)));
 
@@ -1066,7 +1088,9 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       false,
     );
     timelineNodes.current = new Set(nodeRefs.current.values());
-    masterRef.current.seek(playheadTime, false);
+    designPosesShown.current = true; // the nodes may still hold design poses
+    seekMaster(playheadTime);
+    applyDesignPosesRef.current();
     syncRichTextOverlays();
     // Force Konva to redraw the stage so elements render at their correct
     // positions immediately after switching artboards / sizes.
@@ -1076,7 +1100,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     registerMasterSeeker(board.id, (t) => {
       seekTextAnimations(t, true);
       if (masterRef.current) {
-        masterRef.current.seek(t, false);
+        seekMaster(t);
         stageRef.current?.batchDraw();
         if (trRef.current && selectedId) {
           trRef.current.forceUpdate();
@@ -1100,7 +1124,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
   useEffect(() => {
     seekTextAnimations(playheadTime, isPlaying);
     if (masterRef.current) {
-      masterRef.current.seek(playheadTime, false);
+      seekMaster(playheadTime);
       stageRef.current?.batchDraw();
       if (trRef.current && selectedId) {
         trRef.current.forceUpdate();
@@ -1108,7 +1132,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       }
     }
     syncRichTextOverlays();
-  }, [playheadTime, isPlaying, selectedId, syncRichTextOverlays, seekTextAnimations]);
+  }, [playheadTime, isPlaying, selectedId, syncRichTextOverlays, seekTextAnimations, seekMaster]);
 
   // Overlays follow the canvas from the master seeker every frame during
   // playback / scrubbing; here they only need a sync when playback toggles.
@@ -1116,16 +1140,21 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     syncRichTextOverlays();
   }, [isPlaying, syncRichTextOverlays]);
 
-  // When paused at the very start, show the designer base state so elements stay
-  // visible while editing (their entrance animation may begin hidden/offset at t=0).
-  useEffect(() => {
-    if (isPlaying || playheadTime !== 0) return;
+  // Design view: paused at the very start, every layer is shown at rest (see
+  // getDesignPose) so text and pictures with transitions stay visible and
+  // editable even when their animation starts them hidden at 0s. Applied after
+  // every seek or rebuild of the timeline, since each of those puts the nodes
+  // back on the real 0s frame.
+  const applyDesignPoses = useCallback(() => {
+    const { isPlaying: playing, playheadTime: t } = useDesignStore.getState();
+    designTargets.current.clear();
+    if (playing || t !== 0) return;
+    designPosesShown.current = true;
     elements.forEach((el) => {
-      // Keyframes without an entrance already start on the opening keyframe.
-      if (el.anim && el.anim.keyframes.length > 0 && getKeyframeOffset(el) === 0) return;
       const node = nodeRefs.current.get(el.id);
       if (!node) return;
-      const b = getElementBaseState(getRestingElement(el));
+      const { state: b, keyframeId } = getDesignPose(el, { width: board.width, height: board.height });
+      if (keyframeId) designTargets.current.set(el.id, keyframeId);
       node.x(b.x);
       node.y(b.y);
       node.opacity((b.opacity ?? 100) / 100);
@@ -1133,9 +1162,15 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       node.scaleX(b.scaleX || 1);
       node.scaleY(b.scaleY || 1);
     });
-    nodeRefs.current.forEach((n) => n.getLayer()?.batchDraw());
+    stageRef.current?.batchDraw();
+  }, [elements, board.width, board.height]);
+  applyDesignPosesRef.current = applyDesignPoses;
+
+  useEffect(() => {
+    applyDesignPoses();
+    if (trRef.current && selectedId) trRef.current.forceUpdate();
     syncRichTextOverlays();
-  }, [isPlaying, playheadTime, elements, syncRichTextOverlays]);
+  }, [isPlaying, playheadTime, applyDesignPoses, selectedId, syncRichTextOverlays]);
 
   // Transformer selection — only the active board shows selection handles, so
   // picking a component in the multi-size view never highlights other sizes.

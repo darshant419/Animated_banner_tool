@@ -9,7 +9,7 @@ import {
     type FirebaseAsset,
 } from '../../services/assetService';
 import { isFirebaseConfigured } from '../../services/firebase';
-import { getSafeElementPosition } from '../../utils/canvasPosition';
+import { fitMediaToCanvas, getSafeElementPosition } from '../../utils/canvasPosition';
 
 let assetIdCounter = 0;
 const nextElementId = () => `el-asset-${++assetIdCounter}`;
@@ -86,8 +86,9 @@ export const AssetsPanel: React.FC = () => {
             const video = document.createElement('video');
             video.src = asset.downloadUrl;
             video.onloadedmetadata = () => {
-                const width = video.videoWidth || 320;
-                const height = video.videoHeight || 180;
+                const naturalWidth = video.videoWidth || 320;
+                const naturalHeight = video.videoHeight || 180;
+                const { width, height } = fitMediaToCanvas(naturalWidth, naturalHeight, canvasWidth, canvasHeight);
                 const { x, y } = getSafeElementPosition(canvasWidth, canvasHeight, {
                     type: 'video',
                     width,
@@ -100,8 +101,8 @@ export const AssetsPanel: React.FC = () => {
                     y,
                     width,
                     height,
-                    naturalWidth: width,
-                    naturalHeight: height,
+                    naturalWidth,
+                    naturalHeight,
                     src: asset.downloadUrl,
                     name: asset.name,
                 });
@@ -128,8 +129,9 @@ export const AssetsPanel: React.FC = () => {
 
         const img = new Image();
         img.onload = () => {
-            const width = img.naturalWidth || img.width || 200;
-            const height = img.naturalHeight || img.height || 150;
+            const naturalWidth = img.naturalWidth || img.width || 200;
+            const naturalHeight = img.naturalHeight || img.height || 150;
+            const { width, height } = fitMediaToCanvas(naturalWidth, naturalHeight, canvasWidth, canvasHeight);
             const { x, y } = getSafeElementPosition(canvasWidth, canvasHeight, {
                 type: 'image',
                 width,
@@ -142,8 +144,8 @@ export const AssetsPanel: React.FC = () => {
                 y,
                 width,
                 height,
-                naturalWidth: width,
-                naturalHeight: height,
+                naturalWidth,
+                naturalHeight,
                 src: asset.downloadUrl,
                 name: asset.name,
             });

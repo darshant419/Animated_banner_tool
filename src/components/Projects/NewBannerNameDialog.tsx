@@ -105,7 +105,7 @@ export const NewBannerNameDialog: React.FC<NewBannerNameDialogProps> = ({
                         onChange={(e) => setName(e.target.value)}
                         onFocus={(e) => e.currentTarget.select()}
                         maxLength={120}
-                        placeholder="e.g. Spring HCP campaign"
+                        placeholder="e.g. Dr. Smith animated banner"
                         disabled={isCreating}
                         className="w-full border border-ui-600 rounded-md px-3 py-2 text-sm bg-ui-800 text-gray-100 focus:border-red-500 focus:outline-none disabled:opacity-60"
                     />

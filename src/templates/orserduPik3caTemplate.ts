@@ -206,5 +206,7 @@ export const ORSERDU_PIK3CA_TEMPLATE: BannerTemplate = {
     height: 250,
     totalDuration: 15.5,
     loop: false,
+    // The banner's end frame, captured from its own HTML export.
+    thumbnail: ASSET + 'thumbnail.jpg',
     elements,
 };
