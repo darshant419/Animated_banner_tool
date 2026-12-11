@@ -128,7 +128,8 @@ export const TemplatesPage: React.FC = () => {
                 canvasWidth: template.width,
                 canvasHeight: template.height,
                 totalDuration: template.totalDuration,
-                loop: true,
+                loop: template.loop !== false,
+                thumbnailUrl: template.thumbnail,
                 canvasBackground: '#ffffff',
                 artboards: [],
                 elements: template.elements,
@@ -311,6 +312,14 @@ export const TemplatesPage: React.FC = () => {
                                         {template.mode === 'animated' && <Film size={9} />}
                                         {template.mode === 'animated' ? 'Animated' : 'Static'}
                                     </span>
+                                    {template.client && (
+                                        <span
+                                            className="inline-flex items-center mt-1.5 ml-1 text-[9px] px-1.5 py-0.5 rounded font-semibold bg-overlay/10 text-gray-200"
+                                            title={`New banners go into the ${template.client} folder`}
+                                        >
+                                            {template.client}
+                                        </span>
+                                    )}
                                     <div className="flex items-center gap-2 mt-3">
                                         <button
                                             onClick={() => startFromBuiltIn(template)}

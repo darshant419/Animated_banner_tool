@@ -6,11 +6,14 @@ import { createBannerProject } from '../../services/bannerProjects';
 import type { BannerTemplateDoc } from '../../services/templateService';
 import type { BannerTemplate } from '../../templates/emrTemplates';
 import { navigate } from '../../router/hashRouter';
+import type { ProjectFolder } from '../../services/projectFolders';
 
 interface PendingStart {
     key: string;
     mode: AppMode;
     templateName: string;
+    /** Folder pre-selected in the name dialog (a client template's own client). */
+    folder?: ProjectFolder;
     /** Puts the template's design into the editor store. */
     prepare: () => void;
 }
@@ -28,6 +31,7 @@ export const useTemplateBannerStarter = () => {
             key: `builtin-${template.id}`,
             mode: template.mode,
             templateName: template.name,
+            folder: template.client ? { client: template.client, brandType: template.brandType } : undefined,
             prepare: () => {
                 const store = useDesignStore.getState();
                 store.reset();
@@ -53,6 +57,7 @@ export const useTemplateBannerStarter = () => {
             key={pending.key}
             mode={pending.mode}
             defaultName={pending.templateName}
+            defaultFolder={pending.folder}
             subtitle={`From template: ${pending.templateName}`}
             onClose={() => setPending(null)}
             onCreate={async (name, folder) => {

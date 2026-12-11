@@ -14,7 +14,7 @@ import { InlineTextEditor } from './InlineTextEditor';
 import { buildMasterTimeline, registerMasterSeeker, unregisterMasterSeeker } from './AnimationHelpers';
 import { ShapePath } from './ShapePath';
 import { getDesignPose, getElementBaseState, getElementTransformOffset, getKeyframeOffset, samplePoseAt } from '../../utils/keyframes';
-import { getPiStripStyle } from '../../utils/bannerExport';
+import { getPiStripStyle, hasPiExtras } from '../../utils/bannerExport';
 import { buildBannerPackage, zipBannerPackage } from '../../utils/bannerPackage';
 import { buildClickTagPlanForElements, linkKey } from '../../utils/bannerExport';
 import { sanitizeRichText } from '../../utils/richText';
@@ -27,6 +27,39 @@ import { getKonvaCrop } from '../../utils/imageCrop';
 import { openImageCrop } from '../ImageCrop/openImageCrop';
 import { SceneCanvas } from 'konva/lib/Canvas';
 import { getGroupMemberIds } from '../../utils/layerGroups';
+
+let measureCtx: CanvasRenderingContext2D | null = null;
+/** Width of a single line of text in a CSS font, as the canvas draws it. */
+const measureTextWidth = (text: string, font: string): number => {
+  if (!text) return 0;
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+  if (!measureCtx) return text.length * 5;
+  measureCtx.font = font;
+  return measureCtx.measureText(text).width;
+};
+
+/** The PI strip's before / link / after text laid out on one line. */
+const layoutPiRuns = (
+  el: DesignElement,
+  s: ReturnType<typeof getPiStripStyle>,
+  fontStyle: string,
+): Array<{ key: string; text: string; x: number; linked: boolean }> => {
+  const w = el.width || 300;
+  const font = `${fontStyle === 'bold' ? 'bold ' : ''}${el.fontSize || 10}px ${el.fontFamily || 'Arial, Helvetica, sans-serif'}`;
+  const runs = [
+    { key: 'before', text: el.piPrefix || '', linked: false },
+    { key: 'link', text: el.text || '', linked: true },
+    { key: 'after', text: el.piSuffix || '', linked: false },
+  ].map((run) => ({ ...run, width: measureTextWidth(run.text, font) }));
+  const total = runs.reduce((sum, run) => sum + run.width, 0);
+  const inner = w - s.paddingLeft - s.paddingRight;
+  let x = s.align === 'center' ? s.paddingLeft + (inner - total) / 2 : s.align === 'right' ? w - s.paddingRight - total : s.paddingLeft;
+  return runs.flatMap((run) => {
+    const at = x;
+    x += run.width;
+    return run.text ? [{ key: run.key, text: run.text, x: at, linked: run.linked }] : [];
+  });
+};
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 3;
@@ -567,6 +600,7 @@ const ElementShape = memo(function ElementShape({
       if (el.dockedIsiId && dockedTo) return null;
       const s = getPiStripStyle(el);
       const konvaFontStyle = [el.fontWeight === 'bold' ? 'bold' : ''].filter(Boolean).join(' ') || 'normal';
+      const color = editingTextId === el.id && !isPlaying ? 'rgba(0, 0, 0, 0)' : el.fill || '#000000';
       return (
         <Group ref={ref as any} {...commonProps}>
           <Rect
@@ -575,22 +609,44 @@ const ElementShape = memo(function ElementShape({
             fill={s.background}
             cornerRadius={s.borderRadius}
           />
-          <Text
-            text={el.text || ''}
-            width={el.width || 300}
-            height={el.height || 20}
-            padding={s.paddingLeft}
-            x={0}
-            y={0}
-            fontSize={el.fontSize || 10}
-            fontFamily={el.fontFamily || 'Arial, Helvetica, sans-serif'}
-            fontStyle={konvaFontStyle}
-            fill={editingTextId === el.id && !isPlaying ? 'rgba(0, 0, 0, 0)' : el.fill || '#000000'}
-            align={s.align}
-            verticalAlign="middle"
-            textDecoration={el.linkUrl ? 'underline' : 'normal'}
-            onDblClick={() => onEditText(el.id)}
-          />
+          {hasPiExtras(el) ? (
+            // "Please see Full [Prescribing Information], including…": three runs
+            // on one line, only the middle (linked) one underlined.
+            layoutPiRuns(el, s, konvaFontStyle).map((run) => (
+              <Text
+                key={run.key}
+                text={run.text}
+                x={run.x}
+                y={s.paddingTop}
+                height={Math.max(1, (el.height || 20) - s.paddingTop - s.paddingBottom)}
+                wrap="none"
+                fontSize={el.fontSize || 10}
+                fontFamily={el.fontFamily || 'Arial, Helvetica, sans-serif'}
+                fontStyle={konvaFontStyle}
+                fill={color}
+                verticalAlign="middle"
+                textDecoration={run.linked && el.linkUrl ? 'underline' : 'normal'}
+                onDblClick={run.linked ? () => onEditText(el.id) : undefined}
+              />
+            ))
+          ) : (
+            <Text
+              text={el.text || ''}
+              width={el.width || 300}
+              height={el.height || 20}
+              padding={s.paddingLeft}
+              x={0}
+              y={0}
+              fontSize={el.fontSize || 10}
+              fontFamily={el.fontFamily || 'Arial, Helvetica, sans-serif'}
+              fontStyle={konvaFontStyle}
+              fill={color}
+              align={s.align}
+              verticalAlign="middle"
+              textDecoration={el.linkUrl ? 'underline' : 'normal'}
+              onDblClick={() => onEditText(el.id)}
+            />
+          )}
         </Group>
       );
     }

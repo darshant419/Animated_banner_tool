@@ -1,5 +1,5 @@
 import type { AnimationKeyframe } from '../store/designStore';
-import { CLICK_TAG_NAMES } from '../store/designStore';
+import { CLICK_TAG_NAMES, STANDARD_CLICK_TAG_NAMES } from '../store/designStore';
 import type { ClickTagName, DesignElement, LinkClickTag, LinkTarget } from '../store/designStore';
 import type { ElementBaseState, SpinPlan } from './keyframes';
 import { getLoopPlays } from './keyframes';
@@ -398,6 +398,9 @@ export const getPiStripStyle = (
     };
 };
 
+/** True when a PI strip has plain text before or after its linked label. */
+export const hasPiExtras = (el: Pick<DesignElement, 'piPrefix' | 'piSuffix'>): boolean => !!(el.piPrefix || el.piSuffix);
+
 /**
  * Default gap between ISI bullet items, matching the reference EMR banner.
  */
@@ -505,6 +508,58 @@ export const buildIsiLineHeightCss = (id: string, el: Pick<DesignElement, 'isiLi
     const lineHeight = getIsiLineHeight(el);
     if (lineHeight === undefined) return [];
     return ['#' + id + ' .isi h2, #' + id + ' .isi p, #' + id + ' .isi ul { line-height: ' + lineHeight + '; }'];
+};
+
+const CSS_COLOR = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d\s.,%]+\)|[a-z]+)$/i;
+const cssColor = (value: string | undefined): string | undefined => {
+    const v = (value || '').trim();
+    return v && CSS_COLOR.test(v) ? v : undefined;
+};
+
+/**
+ * CSS for the ISI copy colours (headings, body text, bullets, links). Only the
+ * colours that are set produce a rule, so a tray without them keeps the base
+ * stylesheet's look. The ID scope beats the base `.isi h2 / p / ul` rules in
+ * both the canvas overlay and the export; an inline `style="color:…"` inside
+ * the ISI text still wins, as in a hand-coded banner.
+ */
+export const buildIsiColorCss = (
+    id: string,
+    el: Pick<DesignElement, 'isiHeadingColor' | 'isiTextColor' | 'isiBulletColor' | 'isiLinkColor'>,
+): string[] => {
+    const scope = '#' + id + ' .isi';
+    const heading = cssColor(el.isiHeadingColor);
+    const text = cssColor(el.isiTextColor);
+    const bullet = cssColor(el.isiBulletColor);
+    const link = cssColor(el.isiLinkColor);
+    const rules: string[] = [];
+    if (heading) rules.push(scope + ' h2 { color: ' + heading + '; }');
+    if (text) rules.push(scope + ' p, ' + scope + ' ul { color: ' + text + '; }');
+    if (bullet) rules.push(scope + ' ul li::before { color: ' + bullet + '; }');
+    if (link) rules.push(scope + ' a { color: ' + link + '; }');
+    return rules;
+};
+
+/**
+ * The ISI copy box (width + padding) exactly as the canvas overlay lays it out:
+ * `.isi` is the tray width minus 14px, with the tray's own padding. Emitted
+ * only when the tray sets a padding, so older banners keep the base
+ * stylesheet's box and export exactly as before.
+ */
+export const buildIsiBoxCss = (
+    id: string,
+    el: Pick<DesignElement, 'width' | 'isiPadding' | 'isiPaddingTop' | 'isiPaddingRight' | 'isiPaddingBottom' | 'isiPaddingLeft'>,
+): string[] => {
+    const set = [el.isiPadding, el.isiPaddingTop, el.isiPaddingRight, el.isiPaddingBottom, el.isiPaddingLeft].some(
+        (v) => typeof v === 'number' && Number.isFinite(v),
+    );
+    if (!set) return [];
+    const side = (v: number | undefined) => Math.max(0, (typeof v === 'number' && Number.isFinite(v) ? v : undefined) ?? el.isiPadding ?? 10);
+    const width = el.width ? el.width - 14 : 280;
+    return [
+        '#' + id + ' .isi { box-sizing: border-box; width: ' + width + 'px; padding: ' +
+            side(el.isiPaddingTop) + 'px ' + side(el.isiPaddingRight) + 'px ' + side(el.isiPaddingBottom) + 'px ' + side(el.isiPaddingLeft) + 'px; }',
+    ];
 };
 
 /** Safely embeds a value as a JavaScript string literal (never breaks parsing). */
@@ -806,7 +861,10 @@ export const buildClickTagPlan = (sources: LinkSource[]): ClickTagPlan => {
             }
         }
 
-        const free = CLICK_TAG_NAMES.find((name) => !declarations.some((d) => d.name === name));
+        // Auto links share clickTag1-3; a link that asked for a named variable
+        // which another destination owns may also move on to clickTag4.
+        const pool = requested && requested !== 'auto' ? CLICK_TAG_NAMES : STANDARD_CLICK_TAG_NAMES;
+        const free = pool.find((name) => !declarations.some((d) => d.name === name));
         if (!free) {
             byElementSlot[key] = { url: source.url, target: source.target };
             continue;
@@ -824,12 +882,13 @@ export const buildClickTagPlanForElements = (elements: DesignElement[]): ClickTa
     buildClickTagPlan(collectLinkSources(elements));
 
 /**
- * Emits the three `var clickTagN = …;` lines the exported banner declares.
- * Unused variables keep the conventional `"#"` placeholder, so ad platforms
- * always find the same set of globals.
+ * Emits the `var clickTagN = …;` lines the exported banner declares: always
+ * clickTag1-3 (unused ones keep the conventional `"#"` placeholder, so ad
+ * platforms always find the same set of globals), plus clickTag4 when a link
+ * uses it.
  */
 export const buildClickTagDeclarations = (declarations: ClickTagDeclaration[]): string[] =>
-    CLICK_TAG_NAMES.map((name) => {
+    CLICK_TAG_NAMES.filter((name) => STANDARD_CLICK_TAG_NAMES.includes(name) || declarations.some((d) => d.name === name)).map((name) => {
         const used = declarations.find((d) => d.name === name);
         return 'var ' + name + ' = ' + jsStringLiteral(used ? used.url : '#') + ';';
     });

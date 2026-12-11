@@ -1,8 +1,16 @@
 import type { DesignElement } from '../store/designStore';
 import { EMR_ISI_TEXT } from '../templates/emrTemplates';
+import type { IsiLibraryEntry } from '../templates/isiContent';
 
-/** A new ISI scroll tray with sample copy: 300px wide, or the banner width when narrower. */
-export const createIsiPreset = (canvasWidth: number): Omit<DesignElement, 'id' | 'x' | 'y'> & { width: number; height: number } => ({
+/**
+ * A new ISI scroll tray: 300px wide, or the banner width when narrower. With
+ * a library entry (e.g. Elzonris_ISI) it carries that entry's name, copy and
+ * look; without one it gets the standard sample copy.
+ */
+export const createIsiPreset = (
+    canvasWidth: number,
+    entry?: IsiLibraryEntry,
+): Omit<DesignElement, 'id' | 'x' | 'y'> & { width: number; height: number } => ({
     type: 'isiScroll',
     name: 'ISI',
     width: Math.min(300, Math.max(60, Math.round(canvasWidth) || 300)),
@@ -13,4 +21,5 @@ export const createIsiPreset = (canvasWidth: number): Omit<DesignElement, 'id' |
     isiStartDelay: 2,
     fontSize: 12,
     fill: '#006937',
+    ...(entry ? { name: entry.name, ...entry.content } : {}),
 });

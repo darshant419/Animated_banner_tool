@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import type { DesignElement } from '../../store/designStore';
-import { buildIsiBulletCss, buildIsiLineHeightCss, getIsiLineHeight, getPiStripStyle } from '../../utils/bannerExport';
+import { buildIsiBulletCss, buildIsiColorCss, buildIsiLineHeightCss, getIsiLineHeight, getPiStripStyle, hasPiExtras } from '../../utils/bannerExport';
 interface ISIOverlayProps {
   element: DesignElement;
   isActive: boolean;
@@ -198,7 +198,11 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
   // `#el-<id> .isi ul li`.
   const bulletScopeId = `isi-overlay-${(element.id || 'x').replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const bulletCss = useMemo(
-    () => [...buildIsiBulletCss(bulletScopeId, element), ...buildIsiLineHeightCss(bulletScopeId, element)].join(' '),
+    () => [
+      ...buildIsiBulletCss(bulletScopeId, element),
+      ...buildIsiLineHeightCss(bulletScopeId, element),
+      ...buildIsiColorCss(bulletScopeId, element),
+    ].join(' '),
     [element, bulletScopeId],
   );
 
@@ -433,7 +437,34 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
             zIndex: 2,
           }}
         >
-          {dockedStrip.linkUrl ? (
+          {hasPiExtras(dockedStrip) ? (
+            // "Please see Full [Prescribing Information], including…": only the label is linked.
+            <span
+              style={{
+                color: dockedStrip.fill || '#000000',
+                fontSize: `${dockedStrip.fontSize || 10}px`,
+                fontFamily: 'Arial, Helvetica, sans-serif',
+                fontWeight: 'bold',
+                whiteSpace: 'pre-wrap',
+              }}
+            >
+              {dockedStrip.piPrefix || ''}
+              {dockedStrip.linkUrl ? (
+                <a
+                  href={dockedStrip.linkUrl}
+                  target={dockedStrip.linkTarget || '_blank'}
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  style={{ color: 'inherit', textDecoration: 'underline', textUnderlineOffset: 1 }}
+                >
+                  {dockedStrip.text || ''}
+                </a>
+              ) : (
+                dockedStrip.text || ''
+              )}
+              {dockedStrip.piSuffix || ''}
+            </span>
+          ) : dockedStrip.linkUrl ? (
             <a
               href={dockedStrip.linkUrl}
               target={dockedStrip.linkTarget || '_blank'}

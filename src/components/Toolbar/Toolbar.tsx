@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Type, Layers, Shapes, Layout, FileJson, ScrollText } from 'lucide-react';
 import { useDesignStore } from '../../store/designStore';
 import { getSafeElementPosition } from '../../utils/canvasPosition';
 import { createIsiPreset } from '../../utils/isiPreset';
+import { ISI_LIBRARY } from '../../templates/isiLibrary';
+import type { IsiLibraryEntry } from '../../templates/isiContent';
 
 /**
  * 'select' means "no side panel open". 'insert', 'assets', 'templates',
@@ -13,6 +15,9 @@ export type ToolType =
     | 'select' | 'insert' | 'text' | 'isi'
     | 'assets' | 'templates' | 'layers' | 'variations';
 
+/** Id for a newly added layer (same scheme as the other quick-adds). */
+const newElementId = () => Date.now().toString();
+
 const PANEL_TOOLS: ToolType[] = ['insert', 'assets', 'templates', 'layers', 'variations'];
 
 interface ToolbarProps {
@@ -22,8 +27,34 @@ interface ToolbarProps {
 
 export const Toolbar: React.FC<ToolbarProps> = ({ activeTool, onToolChange }) => {
     const { addElement, selectElement, elements, canvasWidth, canvasHeight } = useDesignStore();
+    // "Which ISI?" menu next to the ISI button: its top edge, in px.
+    const [isiMenuTop, setIsiMenuTop] = useState<number | null>(null);
+    const isiMenuRef = useRef<HTMLDivElement>(null);
 
-    const handleToolClick = (tool: ToolType) => {
+    useEffect(() => {
+        if (isiMenuTop === null) return;
+        const onDown = (e: MouseEvent) => {
+            const target = e.target as HTMLElement;
+            if (isiMenuRef.current?.contains(target) || target.closest('[data-isi-tool]')) return;
+            setIsiMenuTop(null);
+        };
+        const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setIsiMenuTop(null);
+        window.addEventListener('mousedown', onDown);
+        window.addEventListener('keydown', onKey);
+        return () => {
+            window.removeEventListener('mousedown', onDown);
+            window.removeEventListener('keydown', onKey);
+        };
+    }, [isiMenuTop]);
+
+    const insertIsi = (entry: IsiLibraryEntry) => {
+        setIsiMenuTop(null);
+        const preset = createIsiPreset(canvasWidth, entry);
+        const { x, y } = getSafeElementPosition(canvasWidth, canvasHeight, preset);
+        addElement({ id: newElementId(), ...preset, x, y });
+    };
+
+    const handleToolClick = (tool: ToolType, button?: HTMLElement) => {
         if (PANEL_TOOLS.includes(tool)) {
             // Clicking the open panel's button again closes it.
             onToolChange(activeTool === tool ? 'select' : tool);
@@ -54,9 +85,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({ activeTool, onToolChange }) =>
                 selectElement(existing.id);
                 return;
             }
-            const preset = createIsiPreset(canvasWidth);
-            const { x, y } = getSafeElementPosition(canvasWidth, canvasHeight, preset);
-            addElement({ id: Date.now().toString(), ...preset, x, y });
+            // Otherwise ask which ISI content (Elzonris_ISI, Orserdu_ISI, ...).
+            setIsiMenuTop(isiMenuTop === null ? button?.getBoundingClientRect().top ?? 120 : null);
         }
     };
 
@@ -77,8 +107,40 @@ export const Toolbar: React.FC<ToolbarProps> = ({ activeTool, onToolChange }) =>
             <ToolButton
                 icon={<ScrollText size={20} />}
                 label="ISI"
-                onClick={() => handleToolClick('isi')}
+                isActive={isiMenuTop !== null}
+                dataAttr="data-isi-tool"
+                onClick={(e) => handleToolClick('isi', e.currentTarget)}
             />
+            {isiMenuTop !== null && (
+                <div
+                    ref={isiMenuRef}
+                    role="menu"
+                    aria-label="Choose ISI content"
+                    data-isi-menu
+                    className="fixed z-50 w-64 rounded-xl border border-ui-600 bg-ui-850 shadow-2xl p-1.5"
+                    style={{ left: 76, top: isiMenuTop }}
+                >
+                    <div className="px-2 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400">Add ISI</div>
+                    {ISI_LIBRARY.map((entry) => (
+                        <button
+                            key={entry.id}
+                            role="menuitem"
+                            data-isi-entry={entry.id}
+                            onClick={() => insertIsi(entry)}
+                            className="w-full text-left rounded-lg px-2 py-1.5 hover:bg-overlay/[0.06] transition-colors"
+                        >
+                            <span className="flex items-center gap-1.5">
+                                <span
+                                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                                    style={{ background: entry.content.isiHeadingColor || entry.content.fill || '#006937' }}
+                                />
+                                <span className="text-[12px] font-semibold text-gray-50">{entry.name}</span>
+                            </span>
+                            <span className="block mt-0.5 pl-4 text-[10.5px] leading-snug text-gray-400">{entry.description}</span>
+                        </button>
+                    ))}
+                </div>
+            )}
             <ToolButton
                 icon={<Shapes size={20} />}
                 label="Assets"
@@ -114,11 +176,14 @@ interface ToolButtonProps {
     isActive?: boolean;
     /** Draws the icon inside a filled circle (used for the Insert button). */
     round?: boolean;
-    onClick: () => void;
+    /** Extra data-* attribute name for the button, e.g. "data-isi-tool". */
+    dataAttr?: string;
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
-const ToolButton: React.FC<ToolButtonProps> = ({ icon, label, isActive, round, onClick }) => (
+const ToolButton: React.FC<ToolButtonProps> = ({ icon, label, isActive, round, dataAttr, onClick }) => (
     <button
+        {...(dataAttr ? { [dataAttr]: '' } : {})}
         onClick={onClick}
         title={label}
         aria-pressed={isActive}

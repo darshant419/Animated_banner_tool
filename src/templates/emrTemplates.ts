@@ -1,5 +1,7 @@
 import type { DesignElement } from '../store/designStore';
+import type { BrandType } from '../services/projectFolders';
 import { ORSERDU_PIK3CA_TEMPLATE } from './orserduPik3caTemplate';
+import { ELZONRIS_DR_ERBA_TEMPLATE } from './elzonrisDrErbaTemplate';
 
 export type TemplateMode = 'emr' | 'animated';
 
@@ -9,6 +11,9 @@ export type BannerTemplate = {
     mode: TemplateMode;
     category: string;
     accent?: string;
+    /** Client folder a banner made from it goes into by default (e.g. "Elzonris"). */
+    client?: string;
+    brandType?: BrandType;
     width: number;
     height: number;
     totalDuration: number;
@@ -61,6 +66,7 @@ const HEADLINE_2 = 'Proven Efficacy in\nESR1-mutant mBC';
 const HEADLINE_3 = 'Empowering Patients\nwith Mutant mBC';
 
 export const BANNER_TEMPLATES: BannerTemplate[] = [
+    ELZONRIS_DR_ERBA_TEMPLATE,
     ORSERDU_PIK3CA_TEMPLATE,
     {
         id: 'emr-static-300x250',

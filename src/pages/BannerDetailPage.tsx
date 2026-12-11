@@ -243,7 +243,7 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
             slot: 'box' | 'isiHeader' | 'isiLogo';
             url: string;
             target: '_blank' | '_self';
-            name?: 'clickTag' | 'clickTag1' | 'clickTag2' | 'clickTag3';
+            name?: 'clickTag' | 'clickTag1' | 'clickTag2' | 'clickTag3' | 'clickTag4';
         }>;
 
         // The banner-level click tag ships once for every size, listed first.

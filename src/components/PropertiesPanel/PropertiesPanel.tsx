@@ -1,5 +1,7 @@
 import React from 'react';
 import { useDesignStore, CLICK_TAG_NAMES, type DesignElement, type LinkClickTag } from '../../store/designStore';
+import { ISI_LIBRARY, findIsiLibraryEntry, getIsiLibraryEntry } from '../../templates/isiLibrary';
+import { isiContentPatch } from '../../templates/isiContent';
 import { EASINGS, canSpin } from '../../utils/keyframes';
 import { getAnimationGroupsForTab, animationLabel, isAnimistaLoop } from '../../utils/animations';
 import {
@@ -734,6 +736,10 @@ export const PropertiesPanel: React.FC = () => {
                 >
                     <TextField label="Text" value={el.text || ''} onChange={(v) => handleChange('text', v)} placeholder="Prescribing Information" />
                     <Grid>
+                        <TextField label="Before link" value={el.piPrefix || ''} onChange={(v) => handleChange('piPrefix', v || undefined)} placeholder="Please see Full " />
+                        <TextField label="After link" value={el.piSuffix || ''} onChange={(v) => handleChange('piSuffix', v || undefined)} placeholder=", including…" />
+                    </Grid>
+                    <Grid>
                         <ColorField label="Bar" aria-label="Bar background" value={el.piBackground || '#E8FFF9'} onChange={(v) => handleChange('piBackground', v)} />
                         <ColorField label="Text color" value={el.fill || '#000000'} onChange={(v) => handleChange('fill', v)} />
                     </Grid>
@@ -793,6 +799,20 @@ export const PropertiesPanel: React.FC = () => {
             {isIsi && (
                 <>
                     <Section id="isi-text" title="ISI text">
+                        <SelectField
+                            label="ISI content"
+                            title="Fills the tray with a brand's ISI copy and its look (colours, scrollbar, logo, link click tags). Size and scroll timing stay."
+                            value={findIsiLibraryEntry(el)?.id || 'custom'}
+                            onChange={(id) => {
+                                const entry = getIsiLibraryEntry(id);
+                                if (entry) update(isiContentPatch(entry));
+                            }}
+                        >
+                            {!findIsiLibraryEntry(el) && <option value="custom">Custom (edited copy)</option>}
+                            {ISI_LIBRARY.map((entry) => (
+                                <option key={entry.id} value={entry.id}>{entry.name}</option>
+                            ))}
+                        </SelectField>
                         <IsiRichTextEditor
                             value={el.isiText || ''}
                             onChange={(html) => handleChange('isiText', html)}
@@ -860,6 +880,21 @@ export const PropertiesPanel: React.FC = () => {
                                 </ToggleButton>
                             </ToggleGroup>
                         </div>
+                        <div className="flex items-center justify-between pt-1">
+                            <span className="text-[11px] text-gray-400">Copy colours</span>
+                            <HeaderLink
+                                onClick={() => update({ isiHeadingColor: undefined, isiTextColor: undefined, isiBulletColor: undefined, isiLinkColor: undefined })}
+                                title="Back to the standard ISI colours"
+                            >
+                                Reset
+                            </HeaderLink>
+                        </div>
+                        <Grid>
+                            <ColorField label="Headings" aria-label="ISI heading color" value={el.isiHeadingColor || '#006937'} onChange={(v) => handleChange('isiHeadingColor', v)} />
+                            <ColorField label="Body text" aria-label="ISI body text color" value={el.isiTextColor || '#000000'} onChange={(v) => handleChange('isiTextColor', v)} />
+                            <ColorField label="Bullets" aria-label="ISI bullet color" value={el.isiBulletColor || '#61AE99'} onChange={(v) => handleChange('isiBulletColor', v)} />
+                            <ColorField label="Links" aria-label="ISI link color" value={el.isiLinkColor || '#000000'} onChange={(v) => handleChange('isiLinkColor', v)} />
+                        </Grid>
                         <Grid>
                             <NumberField
                                 label="Line height"

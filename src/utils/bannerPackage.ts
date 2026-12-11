@@ -14,10 +14,13 @@ import {
     buildElementAnimationCss,
     buildSpinAnimationCss,
     buildIsiBulletCss,
+    buildIsiBoxCss,
+    buildIsiColorCss,
     buildIsiLineHeightCss,
     getIsiLineHeight,
     buildIsiScrollEvent,
     getPiStripStyle,
+    hasPiExtras,
     buildLinkAttributes,
     buildMainJs,
     buildVideoAutoplayEvent,
@@ -113,6 +116,11 @@ const BASE_CSS_LINES: string[] = [
     '.clicktag-area { position: absolute; display: block; cursor: pointer; text-decoration: none; }',
     // Bullet / number colour of text-layer lists (see utils/richText).
     '.element li::marker { color: var(--marker-color, currentColor); }',
+    // Superscripts (ELZONRIS®, reference numbers) must not push their line
+    // down: the same rule the canvas gets from its CSS reset.
+    'sub, sup { font-size: 75%; line-height: 0; position: relative; vertical-align: baseline; }',
+    'sup { top: -0.5em; }',
+    'sub { bottom: -0.25em; }',
 
     // ── Word-by-word text animation (like "Real experiences. Real tips." stagger) ──
     // Each word is wrapped in <span class="word" style="--i:N"> and the
@@ -281,6 +289,8 @@ export async function buildBannerPackage({
                 // Designer-controlled bullet spacing (gap / indent / hanging indent).
                 ...buildIsiBulletCss(id, el),
                 ...buildIsiLineHeightCss(id, el),
+                ...buildIsiColorCss(id, el),
+                ...buildIsiBoxCss(id, el),
             );
 
             // ISI sub-links resolved against the same clickTag variables, so the logo can
@@ -339,9 +349,18 @@ export async function buildBannerPackage({
             const dockedLink = docked ? linkPlan.byElementSlot[linkKey(docked.id, 'box')] : undefined;
             const pinnedHeaderHtml = docked && dockedCss
                 ? '          <div class="patient_link" style="flex: 0 0 auto; width: 100%; height: ' + dockedHeight + 'px; box-sizing: border-box; background: ' + dockedCss.background + '; border-radius: ' + dockedCss.borderRadius + 'px; padding: ' + dockedCss.paddingTop + 'px ' + dockedCss.paddingRight + 'px ' + dockedCss.paddingBottom + 'px ' + dockedCss.paddingLeft + 'px; display: flex; align-items: center; justify-content: ' + dockedCss.align + '; overflow: hidden;">' +
-                (dockedLink ? '<a ' + buildLinkAttributes(dockedLink) + '>' : '') +
-                '<span style="color: ' + (docked.fill || '#000000') + '; font-size: ' + (docked.fontSize || 10) + 'px; font-family: Arial, Helvetica, sans-serif; font-weight: bold;' + (dockedLink ? ' text-decoration: underline; text-underline-offset: 1px;' : '') + '">' + (docked.text || '') + '</span>' +
-                (dockedLink ? '</a>' : '') +
+                (hasPiExtras(docked)
+                    // "Please see Full [Prescribing Information], including…": only the label is linked.
+                    ? '<span style="color: ' + (docked.fill || '#000000') + '; font-size: ' + (docked.fontSize || 10) + 'px; font-family: Arial, Helvetica, sans-serif; font-weight: bold; white-space: pre-wrap;">' +
+                      escapeHtml(docked.piPrefix || '') +
+                      (dockedLink ? '<a ' + buildLinkAttributes(dockedLink) + ' style="color: inherit; text-decoration: underline; text-underline-offset: 1px;">' : '') +
+                      (docked.text || '') +
+                      (dockedLink ? '</a>' : '') +
+                      escapeHtml(docked.piSuffix || '') +
+                      '</span>'
+                    : (dockedLink ? '<a ' + buildLinkAttributes(dockedLink) + '>' : '') +
+                      '<span style="color: ' + (docked.fill || '#000000') + '; font-size: ' + (docked.fontSize || 10) + 'px; font-family: Arial, Helvetica, sans-serif; font-weight: bold;' + (dockedLink ? ' text-decoration: underline; text-underline-offset: 1px;' : '') + '">' + (docked.text || '') + '</span>' +
+                      (dockedLink ? '</a>' : '')) +
                 '</div>'
                 : '';
             const dockedCssLines = docked && dockedCss
@@ -387,17 +406,24 @@ export async function buildBannerPackage({
             // z-index (its position in the layer order) and its own padding.
             const s = getPiStripStyle(el);
             const stripLink = linkPlan.byElementSlot[linkKey(el.id, 'box')];
-            htmlBodyParts.push(
-                '          <div id="' + id + '" class="pi-strip">' +
+            const linkedLabel =
                 (stripLink ? '<a ' + buildLinkAttributes(stripLink) + '>' : '') +
                 (el.text || '') +
-                (stripLink ? '</a>' : '') +
+                (stripLink ? '</a>' : '');
+            htmlBodyParts.push(
+                '          <div id="' + id + '" class="pi-strip">' +
+                (hasPiExtras(el)
+                    ? '<span class="pi-label">' + escapeHtml(el.piPrefix || '') + linkedLabel + escapeHtml(el.piSuffix || '') + '</span>'
+                    : linkedLabel) +
                 '</div>',
             );
             cssLines.push(
                 '#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 20) + 'px; z-index: ' + z + '; }',
-                '#' + id + ' .pi-strip { box-sizing: border-box; width: 100%; height: 100%; display: flex; align-items: center; justify-content: ' + s.align + '; background: ' + s.background + '; border-radius: ' + s.borderRadius + 'px; padding: ' + s.paddingTop + 'px ' + s.paddingRight + 'px ' + s.paddingBottom + 'px ' + s.paddingLeft + 'px; overflow: hidden; }',
-                '#' + id + ' .pi-strip a { color: ' + (el.fill || '#000000') + '; font-size: ' + (el.fontSize || 10) + 'px; font-family: Arial, Helvetica, sans-serif; font-weight: bold; text-decoration: underline; text-underline-offset: 1px; }',
+                '#' + id + '.pi-strip { box-sizing: border-box; display: flex; align-items: center; justify-content: ' + s.align + '; background: ' + s.background + '; border-radius: ' + s.borderRadius + 'px; padding: ' + s.paddingTop + 'px ' + s.paddingRight + 'px ' + s.paddingBottom + 'px ' + s.paddingLeft + 'px; overflow: hidden; color: ' + (el.fill || '#000000') + '; font-size: ' + (el.fontSize || 10) + 'px; font-family: Arial, Helvetica, sans-serif; font-weight: bold; }',
+                '#' + id + '.pi-strip a { color: ' + (el.fill || '#000000') + '; font-size: ' + (el.fontSize || 10) + 'px; font-family: Arial, Helvetica, sans-serif; font-weight: bold; text-decoration: underline; text-underline-offset: 1px; }',
+                ...(hasPiExtras(el)
+                    ? ['#' + id + '.pi-strip .pi-label { white-space: pre-wrap; }']
+                    : []),
             );
         } else if ((el as any).type === 'rect') {
             htmlBodyParts.push('          <div id="' + id + '" class="element"></div>');

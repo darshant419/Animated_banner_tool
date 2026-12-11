@@ -53,10 +53,17 @@ export interface ElementAnimation {
  * Ad platforms (Google Ads / DCM) inject their own destination into these
  * globals, so the exported banner must route clicks through them.
  */
-export type ClickTagName = 'clickTag1' | 'clickTag2' | 'clickTag3';
+export type ClickTagName = 'clickTag1' | 'clickTag2' | 'clickTag3' | 'clickTag4';
 
-/** Every click-tag variable the exporter declares, in order. */
-export const CLICK_TAG_NAMES: ClickTagName[] = ['clickTag1', 'clickTag2', 'clickTag3'];
+/** Every click-tag variable a link can use, in order. */
+export const CLICK_TAG_NAMES: ClickTagName[] = ['clickTag1', 'clickTag2', 'clickTag3', 'clickTag4'];
+
+/**
+ * The variables "Auto" hands out and the export always declares (unused ones
+ * as "#"). clickTag4 is only used when a link asks for it by name, e.g. a
+ * banner with a fourth destination such as a state pricing disclosure page.
+ */
+export const STANDARD_CLICK_TAG_NAMES: ClickTagName[] = ['clickTag1', 'clickTag2', 'clickTag3'];
 
 /** Where a click opens: a new tab (`_blank`, banner default) or the same window. */
 export type LinkTarget = '_blank' | '_self';
@@ -259,6 +266,14 @@ export interface DesignElement {
     isiBackgroundColor?: string;
     isiScrollbarColor?: string;
     isiScrollbarTrackColor?: string;
+    /**
+     * Colours of the ISI copy. Unset = the standard look (green headings,
+     * black text, mint bullets, black links); see `buildIsiColorCss`.
+     */
+    isiHeadingColor?: string;
+    isiTextColor?: string;
+    isiBulletColor?: string;
+    isiLinkColor?: string;
     isiScrollbarMarginTop?: number;
     isiScrollbarMarginRight?: number;
     isiScrollbarPadding?: number;
@@ -321,6 +336,12 @@ export interface DesignElement {
     piBorderRadius?: number;
     /** Horizontal alignment of the label inside the strip. */
     piAlign?: 'left' | 'center' | 'right';
+    /**
+     * Plain (not linked, not underlined) text around the linked label, e.g.
+     * "Please see Full " + [Prescribing Information] + ", including Boxed WARNING".
+     */
+    piPrefix?: string;
+    piSuffix?: string;
     /**
      * Docking: id of the ISI tray this strip is pinned to. When set (and the
      * tray exists + is visible), the strip renders INSIDE the tray — a pinned,
