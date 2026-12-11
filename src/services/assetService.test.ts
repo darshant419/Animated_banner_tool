@@ -4,6 +4,8 @@ const uploadMediaAssetMock = vi.hoisted(() => vi.fn());
 const setDocMock = vi.hoisted(() => vi.fn());
 const serverTimestampMock = vi.hoisted(() => vi.fn(() => 'server-timestamp'));
 const docMock = vi.hoisted(() => vi.fn(() => 'asset-ref'));
+const deleteDocMock = vi.hoisted(() => vi.fn());
+const deleteMediaAssetMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../services/firebase', () => ({
     isFirebaseConfigured: () => true,
@@ -12,14 +14,14 @@ vi.mock('../services/firebase', () => ({
 
 vi.mock('../services/storageService', () => ({
     uploadMediaAsset: uploadMediaAssetMock,
-    deleteMediaAsset: vi.fn(),
+    deleteMediaAsset: deleteMediaAssetMock,
 }));
 
 vi.mock('firebase/firestore', () => ({
     collection: vi.fn(),
     doc: docMock,
     setDoc: setDocMock,
-    deleteDoc: vi.fn(),
+    deleteDoc: deleteDocMock,
     onSnapshot: vi.fn(),
     query: vi.fn(),
     orderBy: vi.fn(),
@@ -94,5 +96,43 @@ describe('assetService upload metadata', () => {
         expect(projId).toBe('proj_123');
         const payload = setDocMock.mock.calls[0][1];
         expect(payload.storagePath).toBe('projects/proj_123/assets/1234567890_hero.png');
+    });
+});
+
+describe('assetService bulk delete', () => {
+    const asset = (id: string, projectId?: string) => ({
+        id, name: `${id}.png`, type: 'image/png', size: 1, downloadUrl: `https://cdn/${id}.png`,
+        storagePath: `assets/${id}.png`, createdAt: 0, ...(projectId ? { projectId } : {}),
+    });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        deleteDocMock.mockResolvedValue(undefined);
+        deleteMediaAssetMock.mockResolvedValue(undefined);
+    });
+
+    it('deletes every asset (file and record) and reports progress', async () => {
+        const { deleteAssets } = await import('./assetService');
+        const progress: string[] = [];
+        const result = await deleteAssets([asset('a'), asset('b', 'proj_1')], (done, total) => progress.push(`${done}/${total}`));
+
+        expect(result.deleted.map((a) => a.id)).toEqual(['a', 'b']);
+        expect(result.failed).toEqual([]);
+        expect(progress).toEqual(['1/2', '2/2']);
+        expect(deleteMediaAssetMock).toHaveBeenCalledTimes(2);
+        expect(deleteDocMock).toHaveBeenCalledTimes(2);
+        expect(docMock).toHaveBeenCalledWith(expect.anything(), 'projects/proj_1/assets', 'b');
+    });
+
+    it('keeps going past a failure and says which ones failed', async () => {
+        const { deleteAssets } = await import('./assetService');
+        deleteDocMock.mockRejectedValueOnce(new Error('permission denied'));
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        const result = await deleteAssets([asset('a'), asset('b'), asset('c')]);
+
+        expect(result.failed.map((a) => a.id)).toEqual(['a']);
+        expect(result.deleted.map((a) => a.id)).toEqual(['b', 'c']);
+        errorSpy.mockRestore();
     });
 });

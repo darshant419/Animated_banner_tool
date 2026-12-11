@@ -10,6 +10,9 @@ import {
     ExternalLink,
     Cloud,
     HardDrive,
+    Check,
+    CheckSquare,
+    X,
 } from 'lucide-react';
 import { DashboardShell } from '../components/Shell/DashboardShell';
 import { UploadLoadingOverlay } from '../components/Common/UploadLoadingOverlay';
@@ -17,12 +20,14 @@ import {
     subscribeToAllAssets,
     uploadAndSaveAsset,
     deleteAsset,
+    deleteAssets,
     type FirebaseAsset,
 } from '../services/assetService';
 import { listProjects } from '../services/projectService';
 import { isFirebaseConfigured } from '../services/firebase';
 import { navigate } from '../router/hashRouter';
 import { formatFileSize, formatRelativeTime } from '../utils/format';
+import { pickInList } from '../utils/listSelection';
 
 /**
  * Image library — every image/video uploaded for a banner, with the banner it
@@ -35,6 +40,11 @@ export const ImagesPage: React.FC = () => {
     const [onlyLinked, setOnlyLinked] = useState(false);
     const [uploadProgress, setUploadProgress] = useState<number | null>(null);
     const [isDeleting, setIsDeleting] = useState<string | null>(null);
+    // Multi-select: checkboxes on every card, then delete the selection at once.
+    const [selectMode, setSelectMode] = useState(false);
+    const [selected, setSelected] = useState<Set<string>>(() => new Set());
+    const [lastPicked, setLastPicked] = useState<string | null>(null);
+    const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const isCloud = isFirebaseConfigured();
@@ -111,6 +121,78 @@ export const ImagesPage: React.FC = () => {
 
     const linkedCount = assets.filter((a) => a.projectId).length;
 
+    // Only files still in the library count (others were deleted meanwhile).
+    const selectedAssets = assets.filter((a) => selected.has(a.id));
+    const selecting = selectMode || selectedAssets.length > 0;
+    const allFilteredSelected = filtered.length > 0 && filtered.every((a) => selected.has(a.id));
+
+    const exitSelect = () => {
+        setSelectMode(false);
+        setSelected(new Set());
+        setLastPicked(null);
+    };
+
+    const togglePick = (id: string, range: boolean) => {
+        setSelected((prev) => pickInList(filtered.map((a) => a.id), prev, id, lastPicked, range));
+        setLastPicked(id);
+    };
+
+    const toggleSelectAll = () => {
+        setSelected((prev) => {
+            const next = new Set(prev);
+            if (allFilteredSelected) filtered.forEach((a) => next.delete(a.id));
+            else filtered.forEach((a) => next.add(a.id));
+            return next;
+        });
+    };
+
+    const handleDeleteSelected = async () => {
+        const doomed = selectedAssets;
+        if (doomed.length === 0) return;
+        const used = doomed.filter((a) => a.projectId).length;
+        const noun = doomed.length === 1 ? 'file' : 'files';
+        const warning = used > 0
+            ? `\n\n${used} of them ${used === 1 ? 'belongs' : 'belong'} to a banner: ${used === 1 ? 'that banner' : 'those banners'} will lose ${used === 1 ? 'it' : 'them'}.`
+            : '';
+        if (!confirm(`Delete ${doomed.length} ${noun} from the library? This cannot be undone.${warning}`)) return;
+        setBulkProgress({ done: 0, total: doomed.length });
+        try {
+            const { deleted, failed } = await deleteAssets(doomed, (done, total) => setBulkProgress({ done, total }));
+            setSelected((prev) => {
+                const next = new Set(prev);
+                deleted.forEach((a) => next.delete(a.id));
+                return next;
+            });
+            if (failed.length > 0) {
+                alert(`${failed.length} of ${doomed.length} ${noun} could not be deleted (they are still selected):\n${failed.map((a) => a.name).join('\n')}`);
+            } else {
+                setSelectMode(false);
+                setLastPicked(null);
+            }
+        } finally {
+            setBulkProgress(null);
+        }
+    };
+
+    useEffect(() => {
+        if (!selecting) return;
+        const onKey = (e: KeyboardEvent) => {
+            const target = e.target as HTMLElement;
+            if (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+            if (e.key === 'Escape') {
+                setSelectMode(false);
+                setSelected(new Set());
+                setLastPicked(null);
+            }
+            else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+                e.preventDefault();
+                setSelected((prev) => new Set([...prev, ...filtered.map((a) => a.id)]));
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [selecting, filtered]);
+
     return (
         <DashboardShell activePath="/images">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 py-6 sm:py-8">
@@ -172,7 +254,61 @@ export const ImagesPage: React.FC = () => {
                     >
                         Used by a banner
                     </button>
+                    <button
+                        onClick={() => (selecting ? exitSelect() : setSelectMode(true))}
+                        disabled={!selecting && assets.length === 0}
+                        data-select-toggle
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition disabled:opacity-40 ${
+                            selecting
+                                ? 'bg-ui-700 text-gray-100 border border-ui-500'
+                                : 'bg-ui-850 text-gray-400 border border-ui-600 hover:text-gray-200'
+                        }`}
+                        title={selecting ? 'Leave selection (Esc)' : 'Select several files to delete them at once'}
+                    >
+                        {selecting ? <X size={12} /> : <CheckSquare size={12} />}
+                        {selecting ? 'Cancel' : 'Select'}
+                    </button>
                 </div>
+
+                {selecting && (
+                    <div
+                        data-bulk-bar
+                        className="sticky top-0 z-20 mt-4 flex items-center gap-3 flex-wrap rounded-xl border border-ui-600 bg-ui-850/95 backdrop-blur px-3 py-2 shadow-lg"
+                    >
+                        <span className="text-sm font-semibold text-gray-100">
+                            {selectedAssets.length} selected
+                        </span>
+                        <button
+                            onClick={toggleSelectAll}
+                            disabled={filtered.length === 0 || bulkProgress !== null}
+                            className="text-xs text-gray-300 hover:text-gray-50 underline-offset-2 hover:underline disabled:opacity-40"
+                        >
+                            {allFilteredSelected ? 'Deselect all' : `Select all ${filtered.length}`}
+                        </button>
+                        {selectedAssets.length > 0 && (
+                            <button
+                                onClick={() => setSelected(new Set())}
+                                disabled={bulkProgress !== null}
+                                className="text-xs text-gray-400 hover:text-gray-200 disabled:opacity-40"
+                            >
+                                Clear
+                            </button>
+                        )}
+                        <span className="hidden sm:inline text-[11px] text-gray-500">Shift-click to select a range · Esc to cancel</span>
+                        <div className="flex-1" />
+                        <button
+                            onClick={handleDeleteSelected}
+                            disabled={selectedAssets.length === 0 || bulkProgress !== null}
+                            data-bulk-delete
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-red-600 text-white hover:bg-red-700 disabled:opacity-40 transition"
+                        >
+                            {bulkProgress ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                            {bulkProgress
+                                ? `Deleting ${bulkProgress.done}/${bulkProgress.total}`
+                                : `Delete${selectedAssets.length > 0 ? ` ${selectedAssets.length}` : ''}`}
+                        </button>
+                    </div>
+                )}
 
                 {uploadProgress !== null && (
                     <div className="mt-4 h-1.5 w-full bg-ui-700 rounded-full overflow-hidden">
@@ -193,12 +329,38 @@ export const ImagesPage: React.FC = () => {
                         {filtered.map((asset) => {
                             const isVideo = asset.type.startsWith('video/');
                             const bannerName = asset.projectId ? bannerNames[asset.projectId] : undefined;
+                            const isPicked = selected.has(asset.id);
                             return (
                                 <div
                                     key={asset.id}
-                                    className="group bg-ui-850 border border-ui-600 rounded-xl overflow-hidden hover:border-red-500/60 transition flex flex-col"
+                                    data-asset-card={asset.id}
+                                    onClick={selecting ? (e) => togglePick(asset.id, e.shiftKey) : undefined}
+                                    className={`group bg-ui-850 border rounded-xl overflow-hidden transition flex flex-col ${
+                                        isPicked
+                                            ? 'border-red-500 ring-2 ring-red-500/40'
+                                            : 'border-ui-600 hover:border-red-500/60'
+                                    } ${selecting ? 'cursor-pointer select-none' : ''}`}
                                 >
                                     <div className="aspect-square bg-ui-900 relative flex items-center justify-center">
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                if (!selecting) setSelectMode(true);
+                                                togglePick(asset.id, e.shiftKey);
+                                            }}
+                                            role="checkbox"
+                                            aria-checked={isPicked}
+                                            aria-label={`Select ${asset.name}`}
+                                            data-asset-check={asset.id}
+                                            className={`absolute top-1.5 right-1.5 z-10 w-5 h-5 rounded-md border flex items-center justify-center transition ${
+                                                isPicked
+                                                    ? 'bg-red-600 border-red-600 text-white opacity-100'
+                                                    : `bg-black/50 border-white/70 text-transparent hover:border-white ${selecting ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`
+                                            }`}
+                                        >
+                                            <Check size={12} strokeWidth={3} />
+                                        </button>
                                         {isVideo ? (
                                             <video src={asset.downloadUrl} muted playsInline className="w-full h-full object-cover" />
                                         ) : (
@@ -219,7 +381,7 @@ export const ImagesPage: React.FC = () => {
                                         <div className="flex items-center gap-1 mt-2 pt-2 border-t border-overlay/5">
                                             {bannerName ? (
                                                 <button
-                                                    onClick={() => navigate(`/banners/${asset.projectId}`)}
+                                                    onClick={(e) => { e.stopPropagation(); navigate(`/banners/${asset.projectId}`); }}
                                                     className="flex items-center gap-1 text-[10px] text-red-400 hover:text-red-300 truncate"
                                                     title={`Open ${bannerName}`}
                                                 >
@@ -231,14 +393,14 @@ export const ImagesPage: React.FC = () => {
                                             )}
                                             <div className="flex-1" />
                                             <button
-                                                onClick={() => handleCopyUrl(asset)}
+                                                onClick={(e) => { e.stopPropagation(); handleCopyUrl(asset); }}
                                                 className="p-1 text-gray-400 hover:text-gray-50 hover:bg-overlay/10 rounded"
                                                 title="Copy image URL"
                                             >
                                                 <Copy size={12} />
                                             </button>
                                             <button
-                                                onClick={() => handleDelete(asset)}
+                                                onClick={(e) => { e.stopPropagation(); handleDelete(asset); }}
                                                 className="p-1 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded"
                                                 title="Delete image"
                                             >

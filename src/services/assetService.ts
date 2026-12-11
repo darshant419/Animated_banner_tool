@@ -250,3 +250,27 @@ export async function deleteAsset(asset: FirebaseAsset): Promise<void> {
     await deleteDoc(assetRef);
     if (asset.projectId) notifyProjectAssetsChanged();
 }
+
+/**
+ * Deletes several assets one after another (the local library is a single
+ * localStorage list, so they must not race). One failure does not stop the
+ * rest: the result says which ones were deleted and which failed.
+ */
+export async function deleteAssets(
+    assets: FirebaseAsset[],
+    onProgress?: (done: number, total: number) => void,
+): Promise<{ deleted: FirebaseAsset[]; failed: FirebaseAsset[] }> {
+    const deleted: FirebaseAsset[] = [];
+    const failed: FirebaseAsset[] = [];
+    for (const asset of assets) {
+        try {
+            await deleteAsset(asset);
+            deleted.push(asset);
+        } catch (err) {
+            console.error(`Delete failed for ${asset.name}:`, err);
+            failed.push(asset);
+        }
+        onProgress?.(deleted.length + failed.length, assets.length);
+    }
+    return { deleted, failed };
+}
