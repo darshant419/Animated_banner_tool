@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChevronDown } from 'lucide-react';
+import { ColorPresetPopover } from './ColorPresets';
 
 /*
  * Building blocks of the Properties panel, so every control looks and behaves
@@ -250,7 +251,10 @@ const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 const toSixDigits = (hex: string) =>
     hex.length === 4 ? '#' + hex.slice(1).split('').map((c) => c + c).join('') : hex;
 
-/** Colour swatch (opens the picker) with an editable hex value next to it. */
+/**
+ * Colour swatch with an editable hex value next to it. The swatch opens the
+ * colour presets (brand palettes, colours used in the banner, custom picker).
+ */
 export const ColorField: React.FC<{
     label?: React.ReactNode;
     value: string;
@@ -260,19 +264,32 @@ export const ColorField: React.FC<{
 }> = ({ label, value, onChange, title, ...rest }) => {
     const [draft, setDraft] = React.useState(value);
     React.useEffect(() => setDraft(value), [value]);
+    // The field box the presets panel opens under (null = closed).
+    const [presetAnchor, setPresetAnchor] = React.useState<HTMLElement | null>(null);
+    const closePresets = React.useCallback(() => setPresetAnchor(null), []);
     const safe = HEX.test(value) ? toSixDigits(value) : '#000000';
     const name = rest['aria-label'] ?? (typeof label === 'string' ? label : 'Color');
     const control = (
         <div className={cx(fieldBase, 'flex items-center gap-2 pl-1 pr-2')} title={title}>
-            <label className="relative w-6 h-6 rounded-md overflow-hidden border border-overlay/15 shrink-0 cursor-pointer" style={{ background: safe }}>
-                <input
-                    type="color"
-                    value={safe}
-                    onChange={(e) => onChange(e.target.value)}
-                    aria-label={name}
-                    className="absolute inset-0 opacity-0 cursor-pointer"
-                />
-            </label>
+            <button
+                type="button"
+                onClick={(e) => {
+                    const box = e.currentTarget.parentElement;
+                    setPresetAnchor((open) => (open ? null : box));
+                }}
+                aria-label={`${name}: presets`}
+                aria-expanded={!!presetAnchor}
+                data-color-swatch
+                title="Color presets"
+                className={cx(
+                    'relative w-6 h-6 rounded-md overflow-hidden border border-overlay/15 shrink-0 cursor-pointer',
+                    presetAnchor && 'ring-2 ring-red-500/40',
+                )}
+                style={{ background: safe }}
+            />
+            {presetAnchor && (
+                <ColorPresetPopover anchor={presetAnchor} value={safe} name={name} onPick={onChange} onClose={closePresets} />
+            )}
             <input
                 type="text"
                 value={draft.toUpperCase()}

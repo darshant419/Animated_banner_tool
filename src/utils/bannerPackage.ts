@@ -16,6 +16,9 @@ import {
     buildIsiBulletCss,
     buildIsiBoxCss,
     buildIsiColorCss,
+    buildIsiFontCss,
+    getIsiThumbSize,
+    splitAtIsiLogoMarker,
     buildIsiLineHeightCss,
     getIsiLineHeight,
     buildIsiScrollEvent,
@@ -86,6 +89,14 @@ export interface BuildBannerPackageOptions {
      */
     inlineRemoteImages?: boolean;
 }
+
+/** A PI strip's font stack (Arial unless the strip has its own). */
+const piFont = (el: DesignElement): string => {
+    const family = (el.fontFamily || '').trim();
+    return family && !/[{};<>"]/.test(family) ? family : 'Arial, Helvetica, sans-serif';
+};
+/** Underline of a PI strip's linked label (on unless switched off). */
+const piDecoration = (el: DesignElement): string => (el.piUnderline === false ? 'none' : 'underline');
 
 const BASE_CSS_LINES: string[] = [
     '* { box-sizing: border-box; margin: 0; padding: 0; }',
@@ -284,12 +295,13 @@ export async function buildBannerPackage({
                 '#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 200) + 'px; z-index: ' + z + '; background: ' + bgCol + '; color: ' + fontCol + '; font-size: ' + (el.fontSize || 12) + 'px; font-family: ' + (el.isiFontFamily || 'Arial, Helvetica, sans-serif') + '; font-weight: ' + (el.isiFontWeight || 'normal') + '; font-style: ' + (el.isiFontStyle || 'normal') + '; line-height: ' + (getIsiLineHeight(el) ?? 1.4) + '; letter-spacing: ' + (el.isiLetterSpacing || 0) + 'px; border: ' + (el.isiBorderWidth || 0) + 'px solid ' + (el.isiBorderColor || 'transparent') + '; }',
                 '#' + id + ' .isi_wrapper { height: ' + bodyHeight + 'px; }',
                 '#' + id + ' .iScrollVerticalScrollbar { background-color: ' + scrollCol + '; border-top: 1px solid ' + scrollCol + '; border-bottom: 1px solid ' + scrollCol + '; right: ' + (el.isiScrollbarMarginRight ?? 3) + 'px !important; width: ' + (el.isiScrollbarWidth ?? 8) + 'px !important; height: ' + (el.isiScrollbarHeight ?? 66) + '% !important; margin-top: ' + (el.isiScrollbarMarginTop ?? 5) + 'px !important; padding: ' + (el.isiScrollbarPadding ?? 0) + 'px !important; }',
-                '#' + id + ' .iScrollIndicator { background: ' + indicatorCol + '; }',
+                '#' + id + ' .iScrollIndicator { background: ' + indicatorCol + '; width: ' + getIsiThumbSize(el).width + 'px !important; height: ' + getIsiThumbSize(el).height + 'px !important; }',
                 '#' + id + ' .isi .isi-logo { width: ' + logoWidth + 'px; }',
                 // Designer-controlled bullet spacing (gap / indent / hanging indent).
                 ...buildIsiBulletCss(id, el),
                 ...buildIsiLineHeightCss(id, el),
                 ...buildIsiColorCss(id, el),
+                ...buildIsiFontCss(id, el),
                 ...buildIsiBoxCss(id, el),
             );
 
@@ -330,15 +342,18 @@ export async function buildBannerPackage({
                     : logoImgTag(className, extraStyle);
 
             let inner = '';
-            if (el.isiLogoSrc && (el.isiLogoPosition || 'bottom') === 'top') {
+            const isiCopy = applyIsiTextClickTags(el.isiText || '', isiTextLinks);
+            // A logo marker in the copy puts the logo there instead of top / bottom.
+            const inlineLogo = el.isiLogoSrc ? splitAtIsiLogoMarker(isiCopy) : null;
+            if (el.isiLogoSrc && !inlineLogo && (el.isiLogoPosition || 'bottom') === 'top') {
                 inner += logoMarkup('', ' display:block; margin-bottom:10px;');
             }
             // Every anchor of the ISI rich text (medwatch, Prescribing
             // Information, …) is resolved against the click-tag variables, so
             // the ISI section links click through like the rest of the banner
             // instead of shipping as hard-coded hrefs.
-            inner += '<div>' + applyIsiTextClickTags(el.isiText || '', isiTextLinks) + '</div>';
-            if (el.isiLogoSrc && (el.isiLogoPosition || 'bottom') !== 'top') {
+            inner += '<div>' + (inlineLogo ? inlineLogo[0] + logoMarkup('isi-logo', ' display: block;') + inlineLogo[1] : isiCopy) + '</div>';
+            if (el.isiLogoSrc && !inlineLogo && (el.isiLogoPosition || 'bottom') !== 'top') {
                 inner += logoMarkup('mb-10 isi-logo', '');
             }
 
@@ -351,20 +366,20 @@ export async function buildBannerPackage({
                 ? '          <div class="patient_link" style="flex: 0 0 auto; width: 100%; height: ' + dockedHeight + 'px; box-sizing: border-box; background: ' + dockedCss.background + '; border-radius: ' + dockedCss.borderRadius + 'px; padding: ' + dockedCss.paddingTop + 'px ' + dockedCss.paddingRight + 'px ' + dockedCss.paddingBottom + 'px ' + dockedCss.paddingLeft + 'px; display: flex; align-items: center; justify-content: ' + dockedCss.align + '; overflow: hidden;">' +
                 (hasPiExtras(docked)
                     // "Please see Full [Prescribing Information], including…": only the label is linked.
-                    ? '<span style="color: ' + (docked.fill || '#000000') + '; font-size: ' + (docked.fontSize || 10) + 'px; font-family: Arial, Helvetica, sans-serif; font-weight: bold; white-space: pre-wrap;">' +
+                    ? '<span style="color: ' + (docked.fill || '#000000') + '; font-size: ' + (docked.fontSize || 10) + 'px; font-family: ' + piFont(docked) + '; font-weight: bold; white-space: pre-wrap;">' +
                       escapeHtml(docked.piPrefix || '') +
-                      (dockedLink ? '<a ' + buildLinkAttributes(dockedLink) + ' style="color: inherit; text-decoration: underline; text-underline-offset: 1px;">' : '') +
+                      (dockedLink ? '<a ' + buildLinkAttributes(dockedLink) + ' style="color: inherit; text-decoration: ' + piDecoration(docked) + '; text-underline-offset: 1px;">' : '') +
                       (docked.text || '') +
                       (dockedLink ? '</a>' : '') +
                       escapeHtml(docked.piSuffix || '') +
                       '</span>'
                     : (dockedLink ? '<a ' + buildLinkAttributes(dockedLink) + '>' : '') +
-                      '<span style="color: ' + (docked.fill || '#000000') + '; font-size: ' + (docked.fontSize || 10) + 'px; font-family: Arial, Helvetica, sans-serif; font-weight: bold;' + (dockedLink ? ' text-decoration: underline; text-underline-offset: 1px;' : '') + '">' + (docked.text || '') + '</span>' +
+                      '<span style="color: ' + (docked.fill || '#000000') + '; font-size: ' + (docked.fontSize || 10) + 'px; font-family: ' + piFont(docked) + '; font-weight: bold;' + (dockedLink ? ' text-decoration: ' + piDecoration(docked) + '; text-underline-offset: 1px;' : '') + '">' + (docked.text || '') + '</span>' +
                       (dockedLink ? '</a>' : '')) +
                 '</div>'
                 : '';
             const dockedCssLines = docked && dockedCss
-                ? ['#' + id + ' .patient_link a { color: inherit; }']
+                ? ['#' + id + ' .patient_link a { color: inherit;' + (docked.piUnderline === false ? ' text-decoration: none;' : '') + ' }']
                 : [];
 
             // The ISI tray is ALWAYS wired for manual scrolling (mouse wheel over
@@ -419,8 +434,8 @@ export async function buildBannerPackage({
             );
             cssLines.push(
                 '#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 20) + 'px; z-index: ' + z + '; }',
-                '#' + id + '.pi-strip { box-sizing: border-box; display: flex; align-items: center; justify-content: ' + s.align + '; background: ' + s.background + '; border-radius: ' + s.borderRadius + 'px; padding: ' + s.paddingTop + 'px ' + s.paddingRight + 'px ' + s.paddingBottom + 'px ' + s.paddingLeft + 'px; overflow: hidden; color: ' + (el.fill || '#000000') + '; font-size: ' + (el.fontSize || 10) + 'px; font-family: Arial, Helvetica, sans-serif; font-weight: bold; }',
-                '#' + id + '.pi-strip a { color: ' + (el.fill || '#000000') + '; font-size: ' + (el.fontSize || 10) + 'px; font-family: Arial, Helvetica, sans-serif; font-weight: bold; text-decoration: underline; text-underline-offset: 1px; }',
+                '#' + id + '.pi-strip { box-sizing: border-box; display: flex; align-items: center; justify-content: ' + s.align + '; background: ' + s.background + '; border-radius: ' + s.borderRadius + 'px; padding: ' + s.paddingTop + 'px ' + s.paddingRight + 'px ' + s.paddingBottom + 'px ' + s.paddingLeft + 'px; overflow: hidden; color: ' + (el.fill || '#000000') + '; font-size: ' + (el.fontSize || 10) + 'px; font-family: ' + piFont(el) + '; font-weight: bold; }',
+                '#' + id + '.pi-strip a { color: ' + (el.fill || '#000000') + '; font-size: ' + (el.fontSize || 10) + 'px; font-family: ' + piFont(el) + '; font-weight: bold; text-decoration: ' + piDecoration(el) + '; text-underline-offset: 1px; }',
                 ...(hasPiExtras(el)
                     ? ['#' + id + '.pi-strip .pi-label { white-space: pre-wrap; }']
                     : []),

@@ -47,6 +47,7 @@ export const LayersPanel: React.FC = () => {
     selectedIds,
     selectElement,
     toggleSelection,
+    selectKeyframe,
     updateElement,
     duplicateElement,
     removeElement,
@@ -71,7 +72,11 @@ export const LayersPanel: React.FC = () => {
         {layers.map((el) => (
           <div
             key={el.id}
-            onClick={(e) => (e.shiftKey || e.ctrlKey || e.metaKey ? toggleSelection(el.id) : selectElement(el.id))}
+            onClick={(e) => {
+              selectKeyframe(null);
+              if (e.shiftKey || e.ctrlKey || e.metaKey) toggleSelection(el.id);
+              else selectElement(el.id);
+            }}
             className={`group flex items-center gap-2 px-2 py-1.5 rounded-lg mb-1 cursor-pointer select-none transition-colors ${selection.includes(el.id) ? 'bg-red-500/10 ring-1 ring-red-500/30' : ''
               } ${el.visible === false ? 'opacity-40' : ''}`}
           >

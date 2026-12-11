@@ -116,7 +116,6 @@ export const Timeline: React.FC = () => {
     selectKeyframe,
     addKeyframe,
     updateKeyframe,
-    removeKeyframe,
     toggleVisibility,
     toggleLock,
     removeElement,
@@ -155,6 +154,8 @@ export const Timeline: React.FC = () => {
   const membersOf = (row: Extract<LayerRow, { kind: 'group' }>) =>
     row.memberIds.map((id) => elements.find((el) => el.id === id)).filter((el): el is DesignElement => Boolean(el));
   const selectRow = (row: LayerRow, additive: boolean) => {
+    // Picking a layer row drops a picked keyframe, so Delete removes the layer.
+    selectKeyframe(null);
     if (row.kind === 'element') {
       if (additive) toggleSelection(row.el.id);
       else selectElement(row.el.id);
@@ -397,10 +398,9 @@ export const Timeline: React.FC = () => {
       e.preventDefault(); scrubTo(0);
     } else if (e.key === 'End') {
       e.preventDefault(); scrubTo(totalDuration);
-    } else if (selectedKeyframe && (e.key === 'Delete' || e.key === 'Backspace')) {
-      e.preventDefault();
-      removeKeyframe(selectedKeyframe.elementId, selectedKeyframe.keyframeId);
     }
+    // Delete / Backspace is handled once, by the editor (MainLayout): a picked
+    // keyframe first, otherwise the selected layers.
   };
 
   const handleAddKeyframe = (el: DesignElement, offset = 0) => (e: React.MouseEvent) => {
@@ -597,6 +597,15 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
     d.overIndex = overIndex;
     setRowDragOver({ id: d.id, fromIndex: d.fromIndex, span: d.span, overIndex, dy });
   };
+
+  // A layer dropped between a group's members joins that group: the drop
+  // line is indented (in the group colour) so the join is visible before release.
+  const dropJoinsGroup = (() => {
+    if (!rowDragOver) return false;
+    const dragged = rows[rowDragOver.fromIndex];
+    const after = rows[rowDragOver.overIndex];
+    return dragged?.kind === 'element' && after?.kind === 'element' && !!after.groupId;
+  })();
 
   const endRowDrag = () => {
     const d = rowDragRef.current;
@@ -992,8 +1001,14 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
           >
             {rowDragOver && (
               <div
-                className="absolute left-0 right-0 pointer-events-none z-10"
-                style={{ top: rowDragOver.overIndex * ROW_H, height: 2, background: ACCENT }}
+                data-drop-line={dropJoinsGroup ? 'group' : 'layer'}
+                className="absolute right-0 pointer-events-none z-10"
+                style={{
+                  top: rowDragOver.overIndex * ROW_H,
+                  left: dropJoinsGroup ? 12 + GROUP_INDENT : 0,
+                  height: 2,
+                  background: dropJoinsGroup ? GROUP_COLOR : ACCENT,
+                }}
               />
             )}
 
@@ -1115,6 +1130,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                   {el.textAnimation && <Type size={10} className="shrink-0" style={{ color: '#f5b942' }} />}
 
                   <button
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => { e.stopPropagation(); toggleVisibility(el.id); }}
                     className={`shrink-0 transition ${hidden ? '' : 'opacity-0 group-hover:opacity-100'}`}
                     style={{ color: 'rgb(var(--ui-300))' }}
@@ -1123,6 +1139,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                     {hidden ? <EyeOff size={12} /> : <Eye size={12} />}
                   </button>
                   <button
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => { e.stopPropagation(); toggleLock(el.id); }}
                     className={`shrink-0 transition ${el.locked ? '' : 'opacity-0 group-hover:opacity-100'}`}
                     style={{ color: 'rgb(var(--ui-300))' }}
@@ -1131,6 +1148,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                     {el.locked ? <Lock size={11} /> : <Unlock size={11} />}
                   </button>
                   <button
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => { e.stopPropagation(); removeElement(el.id); }}
                     className="shrink-0 opacity-0 group-hover:opacity-100 transition hover:!text-[#e4567d]"
                     style={{ color: 'rgb(var(--ui-350))' }}

@@ -540,6 +540,37 @@ export const buildIsiColorCss = (
     return rules;
 };
 
+/** Scrollbar thumb size of an ISI tray (6 × 13 unless the tray sets its own). */
+export const getIsiThumbSize = (el: Pick<DesignElement, 'isiScrollbarThumbWidth' | 'isiScrollbarThumbHeight'>): { width: number; height: number } => {
+    const size = (v: number | undefined, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback);
+    return { width: size(el.isiScrollbarThumbWidth, 6), height: size(el.isiScrollbarThumbHeight, 13) };
+};
+
+/**
+ * The ISI font on the copy itself. The base stylesheets give `.isi h2 / p / ul`
+ * their own Arial, so a font set on the tray alone never reached the text.
+ * Unset = no rule (Arial as before).
+ */
+export const buildIsiFontCss = (id: string, el: Pick<DesignElement, 'isiFontFamily'>): string[] => {
+    const family = (el.isiFontFamily || '').trim();
+    if (!family || /[{};<>]/.test(family)) return [];
+    const scope = '#' + id + ' .isi';
+    return [scope + ' h2, ' + scope + ' p, ' + scope + ' ul { font-family: ' + family + '; }'];
+};
+
+/**
+ * Where the ISI logo goes when the copy says so: put this marker in the ISI
+ * text (e.g. before the copyright lines) and the logo is drawn there instead
+ * of at the top or bottom of the copy.
+ */
+export const ISI_LOGO_MARKER = '<!--isi-logo-->';
+
+/** The ISI text split around the logo marker, or null when it has none. */
+export const splitAtIsiLogoMarker = (html: string): [string, string] | null => {
+    const at = html.indexOf(ISI_LOGO_MARKER);
+    return at < 0 ? null : [html.slice(0, at), html.slice(at + ISI_LOGO_MARKER.length)];
+};
+
 /**
  * The ISI copy box (width + padding) exactly as the canvas overlay lays it out:
  * `.isi` is the tray width minus 14px, with the tray's own padding. Emitted

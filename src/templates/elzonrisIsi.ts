@@ -1,4 +1,5 @@
 import type { IsiLibraryEntry } from './isiContent';
+import { ISI_LOGO_MARKER } from '../utils/bannerExport';
 
 /**
  * Elzonris_ISI: the ELZONRIS Important Safety Information, copied from the
@@ -49,6 +50,7 @@ export const ELZONRIS_ISI_TEXT = `<h2 class="mb-7 mt-5">INDICATION</h2>
 <p class="mb-10" style="font-size: 12px; line-height: 16px; padding-left: 0">For State pricing disclosures for ELZONRIS<sup>&reg;</sup> (tagraxofusp-erzs), please click ${link(STATE_DISCLOSURES_URL, 'color: #009877; text-decoration: underline', 'HERE')}<b style="color: #707070">.</b></p>
 <p class="mb-10" style="font-size:10px;line-height:12px;padding-left:0;"><strong>Abbreviations: </strong>BPDCN, blastic plasmacytoid dendritic cell neoplasm; CD, cluster of differentiation; CLS, capillary leak syndrome.</p>
 <p class="mb-10" style="font-size:10px;line-height:12px;padding-left:0;"><strong>References: 1. </strong>Pemmaraju N, Deconinck E, Mehta P, et al. Recent advances in the biology and CD123-directed treatment of blastic plasmacytoid dendritic cell neoplasm. <i>Clin Lymphoma Myeloma Leuk</i>. 2024;24(4):e130-e137.<br><b>2.</b> ELZONRIS [prescribing information]. New York, NY: Stemline Therapeutics, Inc.; July 2023.</p>
+<div class="mb-10">${ISI_LOGO_MARKER}</div>
 <p class="mb-10" style="font-size: 8px; line-height: 10px; color: #707070; font-family: Lato, sans-serif">ELZONRIS is a registered trademark of Stemline Therapeutics, Inc.<br>&copy; 2026 Stemline Therapeutics, Inc., a Menarini Group Company. <br>All rights reserved. 08/26 MAT-US-TAG-00106-v2</p>`;
 
 export const ELZONRIS_ISI: IsiLibraryEntry = {

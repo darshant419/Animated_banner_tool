@@ -5,8 +5,8 @@ import {
     getGroupMemberIds,
     groupElementsInOrder,
     newGroupId,
-    nextGroupName,
     normalizeGroupOrder,
+    planGrouping,
     stepLayer,
     ungroupInOrder,
 } from '../utils/layerGroups';
@@ -279,6 +279,9 @@ export interface DesignElement {
     isiScrollbarPadding?: number;
     isiScrollbarHeight?: number;
     isiScrollbarWidth?: number;
+    /** Size of the scrollbar thumb (the draggable indicator); default 6 × 13. */
+    isiScrollbarThumbWidth?: number;
+    isiScrollbarThumbHeight?: number;
     isiLineHeight?: number;
     isiLetterSpacing?: number;
     /** Vertical gap between the ISI bullet-list items, in px (defaults to 4). */
@@ -342,6 +345,8 @@ export interface DesignElement {
      */
     piPrefix?: string;
     piSuffix?: string;
+    /** Underline the linked label (default true). */
+    piUnderline?: boolean;
     /**
      * Docking: id of the ISI tray this strip is pinned to. When set (and the
      * tray exists + is visible), the strip renders INSIDE the tray — a pinned,
@@ -1021,7 +1026,9 @@ export const useDesignStore = create<DesignState>((set, get) => ({
     selectElement: (id) => set((state) => ({
         selectedId: id,
         selectedIds: [],
-        selectedKeyframe: id ? state.selectedKeyframe : null,
+        // A keyframe stays picked only while its own layer is the selection;
+        // a stale one would make Delete remove that keyframe, not the layer.
+        selectedKeyframe: id && state.selectedKeyframe?.elementId === id ? state.selectedKeyframe : null,
     })),
 
     setSelection: (ids) => set((state) => {
@@ -1153,15 +1160,17 @@ export const useDesignStore = create<DesignState>((set, get) => ({
     groupElements: (ids) => {
         const state = get();
         const members = state.elements.filter((el) => ids.includes(el.id));
-        if (members.length === 0) return null;
-        const groupId = newGroupId();
-        const elements = groupElementsInOrder(state.elements, ids, groupId, nextGroupName(state.elements));
-        set({
-            ...saveHistory(state),
-            ...withActiveElements(state, elements),
-        });
+        const plan = planGrouping(state.elements, ids);
+        if (!plan) return null;
+        if (plan.changed) {
+            const elements = groupElementsInOrder(state.elements, ids, plan.groupId, plan.groupName);
+            set({
+                ...saveHistory(state),
+                ...withActiveElements(state, elements),
+            });
+        }
         get().setSelection(members.map((el) => el.id));
-        return groupId;
+        return plan.groupId;
     },
 
     ungroup: (groupId) => {

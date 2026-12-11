@@ -625,7 +625,7 @@ const ElementShape = memo(function ElementShape({
                 fontStyle={konvaFontStyle}
                 fill={color}
                 verticalAlign="middle"
-                textDecoration={run.linked && el.linkUrl ? 'underline' : 'normal'}
+                textDecoration={run.linked && el.linkUrl && el.piUnderline !== false ? 'underline' : 'normal'}
                 onDblClick={run.linked ? () => onEditText(el.id) : undefined}
               />
             ))
@@ -643,7 +643,7 @@ const ElementShape = memo(function ElementShape({
               fill={color}
               align={s.align}
               verticalAlign="middle"
-              textDecoration={el.linkUrl ? 'underline' : 'normal'}
+              textDecoration={el.linkUrl && el.piUnderline !== false ? 'underline' : 'normal'}
               onDblClick={() => onEditText(el.id)}
             />
           )}

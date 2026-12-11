@@ -75,7 +75,29 @@ export const groupElementsInOrder = (
     return normalizeGroupOrder(tagged);
 };
 
-export const ungroupInOrder = (elements: DesignElement[], groupId: string): DesignElement[] =>
+/**
+ * Which group grouping `ids` should produce. When the selection holds exactly
+ * one whole group, the other layers join that group (it keeps its id and
+ * name) instead of the group being dissolved into a new one; with no whole
+ * group, or several, a new group is made. `changed` is false when the
+ * selection already is that one group.
+ */
+export const planGrouping = (
+    elements: DesignElement[],
+    ids: string[],
+): { groupId: string; groupName: string; changed: boolean } | null => {
+    const wanted = new Set(ids);
+    const members = elements.filter((el) => wanted.has(el.id));
+    if (members.length === 0) return null;
+    const whole = getGroups(elements).filter((g) => g.memberIds.every((id) => wanted.has(id)));
+    if (whole.length === 1) {
+        const g = whole[0];
+        return { groupId: g.id, groupName: g.name, changed: members.some((el) => el.groupId !== g.id) };
+    }
+    return { groupId: newGroupId(), groupName: nextGroupName(elements), changed: true };
+};
+
+export const ungroupInOrder =(elements: DesignElement[], groupId: string): DesignElement[] =>
     elements.map((el) => (el.groupId === groupId ? { ...el, groupId: undefined, groupName: undefined } : el));
 
 /** The rows the timeline draws: a header per group, members under it unless collapsed. */

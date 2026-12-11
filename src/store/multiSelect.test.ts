@@ -23,6 +23,16 @@ describe('multi-selection', () => {
         expect(getSelectedIds(useDesignStore.getState())).toEqual(['a', 'b']);
     });
 
+    it('drops a picked keyframe when another layer is selected', () => {
+        const s = useDesignStore.getState();
+        s.selectElement('a');
+        s.selectKeyframe({ elementId: 'a', keyframeId: 'k1' });
+        s.selectElement('a');
+        expect(useDesignStore.getState().selectedKeyframe).toEqual({ elementId: 'a', keyframeId: 'k1' });
+        s.selectElement('b');
+        expect(useDesignStore.getState().selectedKeyframe).toBeNull();
+    });
+
     it('toggles elements in and out of the selection', () => {
         const s = useDesignStore.getState();
         s.selectElement('a');

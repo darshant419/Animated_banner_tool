@@ -4,7 +4,7 @@ import { useDesignStore } from '../../store/designStore';
 import { getSafeElementPosition } from '../../utils/canvasPosition';
 import { createIsiPreset } from '../../utils/isiPreset';
 import { ISI_LIBRARY } from '../../templates/isiLibrary';
-import type { IsiLibraryEntry } from '../../templates/isiContent';
+import { createDockedPiStrip, type IsiLibraryEntry } from '../../templates/isiContent';
 
 /**
  * 'select' means "no side panel open". 'insert', 'assets', 'templates',
@@ -51,7 +51,14 @@ export const Toolbar: React.FC<ToolbarProps> = ({ activeTool, onToolChange }) =>
         setIsiMenuTop(null);
         const preset = createIsiPreset(canvasWidth, entry);
         const { x, y } = getSafeElementPosition(canvasWidth, canvasHeight, preset);
-        addElement({ id: newElementId(), ...preset, x, y });
+        const isi = { id: newElementId(), ...preset, x, y };
+        addElement(isi);
+        // A brand with its own PI bar (e.g. Geron) gets it pinned on the tray.
+        const strip = createDockedPiStrip(entry, isi, isi.id + '-pi');
+        if (strip) {
+            addElement(strip);
+            selectElement(isi.id);
+        }
     };
 
     const handleToolClick = (tool: ToolType, button?: HTMLElement) => {

@@ -113,7 +113,7 @@ describe('ELZONRIS Dr. Erba template', () => {
 
     it('is a built-in template that files new banners under Elzonris', () => {
         expect(getTemplateById(t.id)).toBe(t);
-        expect(BANNER_TEMPLATES[0]).toBe(t);
+        expect(BANNER_TEMPLATES).toContain(t);
         expect(t.client).toBe('Elzonris');
         expect([t.width, t.height, t.loop]).toEqual([300, 250, false]);
     });

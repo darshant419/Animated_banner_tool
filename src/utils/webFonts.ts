@@ -25,7 +25,7 @@ export const WEB_FONTS: WebFont[] = [
     {
         family: 'Source Sans 3',
         value: "'Source Sans 3', sans-serif",
-        query: 'Source+Sans+3:ital,wght@0,400;0,700;1,400;1,700',
+        query: 'Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400;1,600;1,700',
     },
 ];
 

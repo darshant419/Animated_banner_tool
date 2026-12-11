@@ -1,6 +1,17 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import type { DesignElement } from '../../store/designStore';
-import { buildIsiBulletCss, buildIsiColorCss, buildIsiLineHeightCss, getIsiLineHeight, getPiStripStyle, hasPiExtras } from '../../utils/bannerExport';
+import {
+  buildIsiBulletCss,
+  buildIsiColorCss,
+  buildIsiFontCss,
+  buildIsiLineHeightCss,
+  escapeHtmlAttribute,
+  getIsiLineHeight,
+  getIsiThumbSize,
+  getPiStripStyle,
+  hasPiExtras,
+  splitAtIsiLogoMarker,
+} from '../../utils/bannerExport';
 interface ISIOverlayProps {
   element: DesignElement;
   isActive: boolean;
@@ -26,6 +37,12 @@ interface ISIOverlayProps {
  */
 const getEventZone = (container: HTMLElement): HTMLElement =>
   container.parentElement?.parentElement || container.parentElement || container;
+
+/** The ISI logo as HTML, for the spot the logo marker marks in the copy. */
+const inlineLogoHtml = (src: string, width: number, link?: string): string => {
+  const img = '<img class="isi-logo" src="' + escapeHtmlAttribute(src) + '" style="width: ' + width + 'px; height: auto; display: block; border: 0;" />';
+  return link ? '<a href="' + escapeHtmlAttribute(link) + '" target="_blank" rel="noopener noreferrer">' + img + '</a>' : img;
+};
 
 export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = false, allElements, registerBox }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -202,6 +219,7 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
       ...buildIsiBulletCss(bulletScopeId, element),
       ...buildIsiLineHeightCss(bulletScopeId, element),
       ...buildIsiColorCss(bulletScopeId, element),
+      ...buildIsiFontCss(bulletScopeId, element),
     ].join(' '),
     [element, bulletScopeId],
   );
@@ -323,11 +341,12 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
     const rect = track.getBoundingClientRect();
     if (rect.height <= 0) return;
     // Map the pointer to the indicator's centre so the thumb stays under it.
-    const travel = Math.max(1, rect.height - 13);
-    const ratio = Math.max(0, Math.min(1, (clientY - rect.top - 13 / 2) / travel));
+    const thumb = getIsiThumbSize(element).height;
+    const travel = Math.max(1, rect.height - thumb);
+    const ratio = Math.max(0, Math.min(1, (clientY - rect.top - thumb / 2) / travel));
     manualOffsetRef.current = ratio * max;
     applyScroll(manualOffsetRef.current);
-  }, [applyScroll, getMaxScroll]);
+  }, [applyScroll, getMaxScroll, element]);
 
   const handleScrollbarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const track = e.currentTarget;
@@ -396,7 +415,13 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
   const bodyHeight = Math.max(0, trayHeight - pinnedHeight);
   const maxScroll = contentHeight - bodyHeight;
   const logoWidth = element.isiLogoWidth || 187;
-  const INDICATOR_HEIGHT = 13;
+  const thumbSize = getIsiThumbSize(element);
+  const INDICATOR_HEIGHT = thumbSize.height;
+  // A logo marker in the copy puts the logo there instead of top / bottom.
+  const inlineLogo = element.isiLogoSrc ? splitAtIsiLogoMarker(element.isiText || '') : null;
+  const copyHtml = inlineLogo
+    ? inlineLogo[0] + inlineLogoHtml(element.isiLogoSrc!, logoWidth, element.isiLogoLink) + inlineLogo[1]
+    : element.isiText || '';
   const indicatorTravel = Math.max(0, trackHeight - INDICATOR_HEIGHT);
   const indicatorTop = maxScroll > 0 ? Math.min(1, Math.max(0, scrollY / maxScroll)) * indicatorTravel : 0;
 
@@ -443,7 +468,7 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
               style={{
                 color: dockedStrip.fill || '#000000',
                 fontSize: `${dockedStrip.fontSize || 10}px`,
-                fontFamily: 'Arial, Helvetica, sans-serif',
+                fontFamily: dockedStrip.fontFamily || 'Arial, Helvetica, sans-serif',
                 fontWeight: 'bold',
                 whiteSpace: 'pre-wrap',
               }}
@@ -455,7 +480,7 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
                   target={dockedStrip.linkTarget || '_blank'}
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
-                  style={{ color: 'inherit', textDecoration: 'underline', textUnderlineOffset: 1 }}
+                  style={{ color: 'inherit', textDecoration: dockedStrip.piUnderline === false ? 'none' : 'underline', textUnderlineOffset: 1 }}
                 >
                   {dockedStrip.text || ''}
                 </a>
@@ -473,9 +498,9 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
               style={{
                 color: dockedStrip.fill || '#000000',
                 fontSize: `${dockedStrip.fontSize || 10}px`,
-                fontFamily: 'Arial, Helvetica, sans-serif',
+                fontFamily: dockedStrip.fontFamily || 'Arial, Helvetica, sans-serif',
                 fontWeight: 'bold',
-                textDecoration: 'underline',
+                textDecoration: dockedStrip.piUnderline === false ? 'none' : 'underline',
                 textUnderlineOffset: 1,
               }}
             >
@@ -486,7 +511,7 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
               style={{
                 color: dockedStrip.fill || '#000000',
                 fontSize: `${dockedStrip.fontSize || 10}px`,
-                fontFamily: 'Arial, Helvetica, sans-serif',
+                fontFamily: dockedStrip.fontFamily || 'Arial, Helvetica, sans-serif',
                 fontWeight: 'bold',
               }}
             >
@@ -511,7 +536,7 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
           }}
         >
           {/* Logo Integration */}
-          {element.isiLogoSrc && (element.isiLogoPosition || 'bottom') === 'top' && (
+          {element.isiLogoSrc && !inlineLogo && (element.isiLogoPosition || 'bottom') === 'top' && (
             element.isiLogoLink ? (
               <a href={element.isiLogoLink} target="_blank" rel="noopener noreferrer">
                 <img
@@ -529,12 +554,12 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
 
           {/* Rich Text Content */}
           <div
-            dangerouslySetInnerHTML={{ __html: element.isiText || '' }}
+            dangerouslySetInnerHTML={{ __html: copyHtml }}
             className="rich-isi-content"
           />
 
           {/* Bottom logo (reference: .isi-logo, 187px wide, bottom of content) */}
-          {element.isiLogoSrc && (element.isiLogoPosition || 'bottom') !== 'top' && (
+          {element.isiLogoSrc && !inlineLogo && (element.isiLogoPosition || 'bottom') !== 'top' && (
             element.isiLogoLink ? (
               <a href={element.isiLogoLink} target="_blank" rel="noopener noreferrer">
                 <img className="mb-10 isi-logo" src={element.isiLogoSrc} style={{ width: logoWidth, height: 'auto', border: 0 }} />
@@ -576,7 +601,7 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
           <div
             className="iScrollIndicator"
             style={{
-              width: 6,
+              width: thumbSize.width,
               height: INDICATOR_HEIGHT,
               right: 1,
               position: 'absolute',

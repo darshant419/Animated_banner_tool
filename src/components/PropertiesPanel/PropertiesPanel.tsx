@@ -1,7 +1,7 @@
 import React from 'react';
 import { useDesignStore, CLICK_TAG_NAMES, type DesignElement, type LinkClickTag } from '../../store/designStore';
 import { ISI_LIBRARY, findIsiLibraryEntry, getIsiLibraryEntry } from '../../templates/isiLibrary';
-import { isiContentPatch } from '../../templates/isiContent';
+import { createDockedPiStrip, isiContentPatch } from '../../templates/isiContent';
 import { EASINGS, canSpin } from '../../utils/keyframes';
 import { getAnimationGroupsForTab, animationLabel, isAnimistaLoop } from '../../utils/animations';
 import {
@@ -9,6 +9,8 @@ import {
     collectIsiTextAnchors,
     collectLinkSources,
     getIsiBulletSpacing,
+    getIsiThumbSize,
+    splitAtIsiLogoMarker,
     getPiStripStyle,
     isSafeLinkUrl,
     linkKey,
@@ -36,7 +38,7 @@ import { AlignControls, MultiSelectionPanel } from './AlignControls';
 import { LoopCountControl } from '../Animation/LoopCountControl';
 import { IsiRichTextEditor } from '../Common/IsiRichTextEditor';
 import {
-    Badge, Button, ColorField, Field, Grid, HeaderLink, Hint, IconButton, NumberField, PanelTabs,
+    Badge, Button, ColorField, Field, Grid, HeaderLink, Hint, IconButton, InlineRow, NumberField, PanelTabs,
     Section, Segmented, SelectField, SliderField, Switch, TextField, ToggleButton, ToggleGroup, fieldBase,
 } from './ui';
 
@@ -199,6 +201,7 @@ export const PropertiesPanel: React.FC = () => {
         selectedIds,
         selectElement,
         selectedKeyframe,
+        addElement,
         updateElement,
         updateKeyframe,
         removeKeyframe,
@@ -739,6 +742,9 @@ export const PropertiesPanel: React.FC = () => {
                         <TextField label="Before link" value={el.piPrefix || ''} onChange={(v) => handleChange('piPrefix', v || undefined)} placeholder="Please see Full " />
                         <TextField label="After link" value={el.piSuffix || ''} onChange={(v) => handleChange('piSuffix', v || undefined)} placeholder=", including…" />
                     </Grid>
+                    <InlineRow label="Underline link">
+                        <Switch checked={el.piUnderline !== false} label="Underline link" onChange={(c) => handleChange('piUnderline', c ? undefined : false)} />
+                    </InlineRow>
                     <Grid>
                         <ColorField label="Bar" aria-label="Bar background" value={el.piBackground || '#E8FFF9'} onChange={(v) => handleChange('piBackground', v)} />
                         <ColorField label="Text color" value={el.fill || '#000000'} onChange={(v) => handleChange('fill', v)} />
@@ -805,7 +811,20 @@ export const PropertiesPanel: React.FC = () => {
                             value={findIsiLibraryEntry(el)?.id || 'custom'}
                             onChange={(id) => {
                                 const entry = getIsiLibraryEntry(id);
-                                if (entry) update(isiContentPatch(entry));
+                                if (!entry) return;
+                                update(isiContentPatch(entry));
+                                // The brand's PI bar: restyle the pinned one, or pin a new one.
+                                if (entry.piStrip) {
+                                    const docked = elements.find((t) => t.type === 'piStrip' && t.dockedIsiId === el.id);
+                                    if (docked) updateElement(docked.id, entry.piStrip);
+                                    else {
+                                        const strip = createDockedPiStrip(entry, el, el.id + '-pi');
+                                        if (strip) {
+                                            addElement(strip);
+                                            selectElement(el.id);
+                                        }
+                                    }
+                                }
                             }}
                         >
                             {!findIsiLibraryEntry(el) && <option value="custom">Custom (edited copy)</option>}
@@ -955,8 +974,13 @@ export const PropertiesPanel: React.FC = () => {
                         )}
                         <div className="pt-1 text-[11px] text-gray-400">Scrollbar</div>
                         <Grid>
-                            <ColorField label="Thumb" aria-label="Scrollbar color" value={el.isiScrollbarColor || '#006937'} onChange={(v) => handleChange('isiScrollbarColor', v)} />
-                            <ColorField label="Track" aria-label="Scrollbar track color" value={el.isiScrollbarTrackColor || '#f2f2f2'} onChange={(v) => handleChange('isiScrollbarTrackColor', v)} />
+                            {/* isiScrollbarColor paints the track, isiScrollbarTrackColor the thumb (names kept for saved banners). */}
+                            <ColorField label="Track" aria-label="Scrollbar color" value={el.isiScrollbarColor || '#006937'} onChange={(v) => handleChange('isiScrollbarColor', v)} />
+                            <ColorField label="Thumb" aria-label="Scrollbar thumb color" value={el.isiScrollbarTrackColor || '#f2f2f2'} onChange={(v) => handleChange('isiScrollbarTrackColor', v)} />
+                        </Grid>
+                        <Grid>
+                            <NumberField label="Thumb width" title="Width of the draggable thumb" min={1} suffix="px" value={getIsiThumbSize(el).width} onChange={(v) => handleChange('isiScrollbarThumbWidth', v)} />
+                            <NumberField label="Thumb height" title="Height of the draggable thumb" min={1} suffix="px" value={getIsiThumbSize(el).height} onChange={(v) => handleChange('isiScrollbarThumbHeight', v)} />
                         </Grid>
                         <Grid cols={3}>
                             <NumberField label="Height" title="Scrollbar height as a percent of the content body" min={1} max={100} suffix="%" value={el.isiScrollbarHeight ?? 66} onChange={(v) => handleChange('isiScrollbarHeight', v ?? 66)} />
@@ -1001,6 +1025,9 @@ export const PropertiesPanel: React.FC = () => {
                                 />
                             </Field>
                         </Grid>
+                        {splitAtIsiLogoMarker(el.isiText || '') && (
+                            <Hint>This ISI text marks its own spot for the logo (above the copyright lines), so Top / Bottom is not used.</Hint>
+                        )}
                     </Section>
                 </>
             )}

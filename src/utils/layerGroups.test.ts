@@ -7,6 +7,7 @@ import {
     moveFrontFirstRow,
     moveLayerRow,
     normalizeGroupOrder,
+    planGrouping,
     shiftElementTiming,
     stepLayer,
 } from './layerGroups';
@@ -129,6 +130,44 @@ describe('store groups', () => {
         const members = list.map((e, i) => (e.groupId === groupId ? i : -1)).filter((i) => i >= 0);
         expect(members).toHaveLength(3);
         expect(members[2] - members[0]).toBe(2); // still one block
+    });
+
+    it('adds layers to a whole selected group instead of dissolving it into a new one', () => {
+        const groupId = useDesignStore.getState().groupElements(['a', 'b'])!;
+        useDesignStore.getState().renameGroup(groupId, 'Hero');
+        expect(useDesignStore.getState().groupElements(['a', 'b', 'd'])).toBe(groupId);
+        const list = useDesignStore.getState().elements;
+        expect(list.filter((e) => e.groupId === groupId).map((e) => e.id)).toEqual(['a', 'b', 'd']);
+        expect(list.find((e) => e.id === 'd')?.groupName).toBe('Hero');
+        expect(order()).toBe('c,a,b,d');
+    });
+
+    it('leaves a group alone when it is grouped again', () => {
+        const groupId = useDesignStore.getState().groupElements(['a', 'b'])!;
+        const pastBefore = useDesignStore.getState().past.length;
+        expect(useDesignStore.getState().groupElements(['b', 'a'])).toBe(groupId);
+        expect(useDesignStore.getState().past.length).toBe(pastBefore);
+        expect(useDesignStore.getState().elements.find((e) => e.id === 'a')?.groupName).toBe('Group 1');
+    });
+
+    it('still makes a new group from two whole groups (groups do not nest)', () => {
+        const g1 = useDesignStore.getState().groupElements(['a', 'b'])!;
+        const g2 = useDesignStore.getState().groupElements(['c', 'd'])!;
+        const g3 = useDesignStore.getState().groupElements(['a', 'b', 'c', 'd'])!;
+        expect([g1, g2]).not.toContain(g3);
+        expect(useDesignStore.getState().elements.every((e) => e.groupId === g3)).toBe(true);
+    });
+});
+
+describe('planGrouping', () => {
+    it('reuses the one whole group in the selection', () => {
+        const list = [el('a', 'g'), el('b', 'g'), el('c'), el('d', 'h'), el('e', 'h')];
+        expect(planGrouping(list, ['a', 'b', 'c'])).toEqual({ groupId: 'g', groupName: 'G-g', changed: true });
+        // Part of h comes along into g.
+        expect(planGrouping(list, ['a', 'b', 'd'])?.groupId).toBe('g');
+        expect(planGrouping(list, ['a', 'b'])?.changed).toBe(false);
+        expect(planGrouping(list, ['a', 'c'])?.groupId).toMatch(/^grp-/);
+        expect(planGrouping(list, ['zz'])).toBeNull();
     });
 });
 

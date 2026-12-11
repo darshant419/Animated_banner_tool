@@ -1,8 +1,9 @@
 import { EMR_ISI_TEXT } from './emrTemplates';
 import { ELZONRIS_ISI } from './elzonrisIsi';
+import { GERON_ISI } from './geronIsi';
 import type { IsiLibraryEntry } from './isiContent';
 
-export { ELZONRIS_ISI };
+export { ELZONRIS_ISI, GERON_ISI };
 
 /** The standard ISI every new tray got before the library existed. */
 export const ORSERDU_ISI: IsiLibraryEntry = {
@@ -18,7 +19,7 @@ export const ORSERDU_ISI: IsiLibraryEntry = {
 };
 
 /** The ISI contents offered by the ISI button and the ISI properties. */
-export const ISI_LIBRARY: IsiLibraryEntry[] = [ELZONRIS_ISI, ORSERDU_ISI];
+export const ISI_LIBRARY: IsiLibraryEntry[] = [ELZONRIS_ISI, GERON_ISI, ORSERDU_ISI];
 
 export const getIsiLibraryEntry = (id: string): IsiLibraryEntry | undefined => ISI_LIBRARY.find((e) => e.id === id);
 

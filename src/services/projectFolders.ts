@@ -25,7 +25,7 @@ export const BRAND_TYPES: Array<{ id: BrandType; label: string }> = [
 ];
 
 /** Clients that are always offered, even before they have a project. */
-export const DEFAULT_CLIENTS = ['Orserdu', 'Elzonris'];
+export const DEFAULT_CLIENTS = ['Orserdu', 'Elzonris', 'Geron'];
 
 /** Folder name for projects without a client / brand (older projects). */
 export const UNASSIGNED = 'Unassigned';

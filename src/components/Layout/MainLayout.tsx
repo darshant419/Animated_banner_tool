@@ -265,7 +265,11 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                     store.setSelection([]);
                 } else if ((e.key === 'Delete' || e.key === 'Backspace') && ids.length > 0) {
                     e.preventDefault();
-                    if (ids.length === 1) removeElement(ids[0]);
+                    // A picked keyframe (timeline diamond or motion-path dot) is
+                    // what Delete removes; the layer goes on the next press.
+                    const kf = store.selectedKeyframe;
+                    if (kf && ids.includes(kf.elementId)) store.removeKeyframe(kf.elementId, kf.keyframeId);
+                    else if (ids.length === 1) removeElement(ids[0]);
                     else store.removeElements(ids);
                 }
             }

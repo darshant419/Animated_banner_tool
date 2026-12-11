@@ -2,6 +2,7 @@ import type { DesignElement } from '../store/designStore';
 import type { BrandType } from '../services/projectFolders';
 import { ORSERDU_PIK3CA_TEMPLATE } from './orserduPik3caTemplate';
 import { ELZONRIS_DR_ERBA_TEMPLATE } from './elzonrisDrErbaTemplate';
+import { GERON_RYTELO_TEMPLATE } from './geronRyteloTemplate';
 
 export type TemplateMode = 'emr' | 'animated';
 
@@ -66,6 +67,7 @@ const HEADLINE_2 = 'Proven Efficacy in\nESR1-mutant mBC';
 const HEADLINE_3 = 'Empowering Patients\nwith Mutant mBC';
 
 export const BANNER_TEMPLATES: BannerTemplate[] = [
+    GERON_RYTELO_TEMPLATE,
     ELZONRIS_DR_ERBA_TEMPLATE,
     ORSERDU_PIK3CA_TEMPLATE,
     {
