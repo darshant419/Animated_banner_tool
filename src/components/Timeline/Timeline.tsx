@@ -7,7 +7,7 @@ import {
   Group as GroupIcon, Ungroup as UngroupIcon,
 } from 'lucide-react';
 import { useMediaQuery, BREAKPOINTS } from '../../hooks/useMediaQuery';
-import { useDesignStore, getSelectedIds, type DesignElement } from '../../store/designStore';
+import { useDesignStore, getSelectedIds, planAutoKeyMotion, type DesignElement } from '../../store/designStore';
 import {
   buildFrontFirstRows,
   moveFrontFirstRow,
@@ -100,6 +100,7 @@ export const Timeline: React.FC = () => {
     selectedIds,
     selectedKeyframe,
     autoKeyframe,
+    autoKeyFrom,
     toggleAutoKeyframe,
     recordCanvasKeyframe,
     playheadTime,
@@ -183,7 +184,8 @@ export const Timeline: React.FC = () => {
   const [snapToGrid, setSnapToGrid] = useState(true);
   const trackRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const scrubRef = useRef<{ active: boolean }>({ active: false });
+  // `from`: where the playhead rested when the scrub began (auto-key motion start).
+  const scrubRef = useRef<{ active: boolean; from: number }>({ active: false, from: 0 });
   const dragKfRef = useRef<{ elementId: string; keyframeId: string; offset: number } | null>(null);
   const dragSegmentRef = useRef<{
     elementId: string;
@@ -335,18 +337,19 @@ export const Timeline: React.FC = () => {
     [pps, totalDuration, snapToGrid],
   );
 
-  const scrubTo = (t: number, syncStore = true) => {
+  const scrubTo = (t: number, syncStore = true, motionFrom?: number) => {
     playheadRef.current = t;
     updateNeedleDOM(t);
     seekAllMasters(t);
-    if (syncStore) setPlayheadTime(t);
+    if (syncStore) setPlayheadTime(t, motionFrom);
   };
 
   const startScrub = (e: React.PointerEvent) => {
     scrubRef.current.active = true;
+    scrubRef.current.from = useDesignStore.getState().playheadTime;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     setIsPlaying(false);
-    scrubTo(timeFromEvent(e.clientX, false), true);
+    scrubTo(timeFromEvent(e.clientX, false), true, scrubRef.current.from);
   };
 
   const scrubMove = (e: React.PointerEvent) => {
@@ -378,7 +381,7 @@ export const Timeline: React.FC = () => {
     const finalT = playheadRef.current;
     updateNeedleDOM(finalT);
     seekAllMasters(finalT);
-    setPlayheadTime(finalT);
+    setPlayheadTime(finalT, scrubRef.current.from);
     // Scrubbing only moves the playhead; playback starts from the Play /
     // Preview buttons (or Space), never from a timeline click.
   };
@@ -434,7 +437,7 @@ export const Timeline: React.FC = () => {
       scaleX: r2(pose.scaleX),
       scaleY: r2(pose.scaleY),
       rotation: r2(pose.rotation),
-    });
+    }, undefined, { motionFrom: null });
   };
 
   const startDragKf = (el: DesignElement, kfId: string, offset = 0) => (e: React.PointerEvent) => {
@@ -676,6 +679,9 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
   );
 
   const endX = totalDuration * pps;
+  // Auto-key: the stretch the next recording on the selected layer animates over.
+  const autoKeyEl = autoKeyframe && !isPlaying && selectedId ? elements.find((x) => x.id === selectedId) : undefined;
+  const autoKeyPlan = autoKeyEl ? planAutoKeyMotion(autoKeyEl, playheadTime, autoKeyFrom) : null;
 
   const iconBtn = (active = false): React.CSSProperties => ({
     border: `1px solid ${active ? alpha(ACCENT, 0.45) : 'rgb(var(--ui-650))'}`,
@@ -924,7 +930,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
             data-autokey-toggle
             aria-pressed={autoKeyframe}
             title={autoKeyframe
-              ? 'Auto-Keyframe ON: move the playhead, then drag / scale / rotate a layer on the canvas — it animates from where it was to where you put it (a keyframe is recorded at the playhead). Click to turn off.'
+              ? 'Auto-Keyframe ON: park the playhead where a move should start, move it to where the move ends, then drag / scale / rotate the layer. It holds still until the start and animates over the shaded stretch. Click to turn off.'
               : 'Auto-Keyframe OFF: turn on, move the playhead, then drag or scale a layer to animate it'}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${autoKeyframe ? 'animate-pulse' : ''}`} style={{ background: autoKeyframe ? ACCENT : 'rgb(var(--ui-400))' }} />
@@ -1223,6 +1229,20 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                     )}
                   </div>
                 ))}
+
+                {autoKeyPlan && playheadTime - autoKeyPlan.start > 0.04 && (
+                  <div
+                    data-autokey-span
+                    className="absolute top-0 bottom-0 pointer-events-none"
+                    style={{
+                      left: autoKeyPlan.start * pps,
+                      width: (playheadTime - autoKeyPlan.start) * pps,
+                      background: 'rgba(245, 158, 11, 0.18)',
+                      borderLeft: '1px dashed rgba(245, 158, 11, 0.8)',
+                    }}
+                    title={`Auto-key: a move recorded now animates ${autoKeyPlan.start.toFixed(2)}s → ${playheadTime.toFixed(2)}s`}
+                  />
+                )}
 
                 {/* Past the banner end: greyed */}
                 <div className="absolute top-0 bottom-0 pointer-events-none" style={{ left: endX, right: 0, background: 'rgba(0,0,0,0.25)' }} />

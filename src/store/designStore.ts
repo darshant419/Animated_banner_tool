@@ -415,6 +415,12 @@ export interface DesignState {
     selectedIds: string[];
     selectedKeyframe: SelectedKeyframe | null;
     playheadTime: number;
+    /**
+     * Auto-key: where the playhead was parked before it last moved (banner
+     * seconds). A motion recorded at the playhead starts here: the layer holds
+     * still until then (see planAutoKeyMotion).
+     */
+    autoKeyFrom: number;
     isPlaying: boolean;
     /** True while the user hovers over ISI content during playback — the global
      *  playhead (timeline) freezes until the mouse leaves. */
@@ -484,15 +490,22 @@ export interface DesignState {
     recordCanvasKeyframe: (
         elementId: string,
         updates: CanvasKeyframeUpdates,
-        targetKeyframeId?: string
+        targetKeyframeId?: string,
+        options?: RecordKeyframeOptions,
     ) => void;
     /** Records canvas keyframes for several elements at the playhead, as one undo step. */
     recordCanvasKeyframes: (
-        entries: Array<{ elementId: string; updates: CanvasKeyframeUpdates; targetKeyframeId?: string }>
+        entries: Array<{ elementId: string; updates: CanvasKeyframeUpdates; targetKeyframeId?: string }>,
+        options?: RecordKeyframeOptions,
     ) => void;
     removeKeyframe: (elementId: string, keyframeId: string) => void;
     selectKeyframe: (selection: SelectedKeyframe | null) => void;
-    setPlayheadTime: (time: number) => void;
+    /**
+     * Moves the playhead. `motionFrom` says where this move started (a scrub
+     * passes its start); otherwise a move after a pause starts at the old
+     * playhead. Sets `autoKeyFrom`.
+     */
+    setPlayheadTime: (time: number, motionFrom?: number) => void;
     setIsPlaying: (playing: boolean) => void;
     setPreviewPaused: (paused: boolean) => void;
     setTotalDuration: (duration: number) => void;
@@ -752,6 +765,10 @@ export const reflowElements = (
     });
 };
 
+/** Playhead moves closer together than this are one move (arrow-key steps). */
+const PLAYHEAD_SETTLE_MS = 500;
+let lastPlayheadMoveAt = 0;
+
 const extendForNewKeyframe = (totalDuration: number, time: number) =>
     Math.max(totalDuration, Math.ceil(time * 2) / 2);
 
@@ -804,6 +821,53 @@ const setChannels = (kf: AnimationKeyframe, updates: CanvasKeyframeUpdates): Ani
     return next;
 };
 
+/** How a canvas / panel edit is recorded as a keyframe. */
+export interface RecordKeyframeOptions {
+    /**
+     * Auto-key: banner time the recorded motion starts from. When it lies after
+     * the previous keyframe, a hold keyframe there keeps the layer still until
+     * then, instead of drifting all the way from the previous keyframe.
+     * Defaults to `autoKeyFrom` while auto-key is on; null = no hold.
+     */
+    motionFrom?: number | null;
+    /**
+     * The rotation comes from the canvas transformer, which reports angles in
+     * -180..180: record the equivalent angle nearest the current one, so a
+     * layer that has turned 360° is not unwound by the next small rotate.
+     */
+    nearestRotation?: boolean;
+    /** Select the written keyframe (default true). */
+    select?: boolean;
+}
+
+/** `angle` plus or minus whole turns, as close as possible to `ref`. */
+export const nearestAngle = (angle: number, ref: number): number =>
+    angle + 360 * Math.round((ref - angle) / 360);
+
+/**
+ * Where an auto-key motion recorded at `playheadTime` begins (banner time):
+ * at `motionFrom` when that lies between the previous keyframe and the
+ * playhead (a hold keyframe is added there: `hold`), otherwise at the previous
+ * keyframe. Null when a keyframe already sits at the playhead (it is edited
+ * in place) or the playhead is at the start.
+ */
+export const planAutoKeyMotion = (
+    el: DesignElement,
+    playheadTime: number,
+    motionFrom?: number,
+): { start: number; hold: boolean } | null => {
+    const offset = getKeyframeOffset(el);
+    const time = Math.max(0, round2(playheadTime - offset));
+    if (time <= KF_SNAP) return null;
+    const frames = el.anim?.keyframes || [];
+    if (frames.some((k) => Math.abs(k.time - time) < KF_SNAP)) return null;
+    // Without a keyframe at 0s the recording adds one there.
+    const prevTime = Math.max(0, ...frames.filter((k) => k.time < time).map((k) => k.time));
+    const from = motionFrom !== undefined ? round2(motionFrom - offset) : undefined;
+    const hold = from !== undefined && from > prevTime + KF_SNAP && from < time - KF_SNAP;
+    return { start: (hold ? (from as number) : prevTime) + offset, hold };
+};
+
 /**
  * Records a canvas edit (auto-key, or editing a keyframe on the canvas) as a
  * keyframe of `el` at banner time `playheadTime`, so the element is exactly
@@ -819,23 +883,34 @@ const setChannels = (kf: AnimationKeyframe, updates: CanvasKeyframeUpdates): Ani
  * - Otherwise a keyframe at the playhead is updated, or a new one is added
  *   (with a starting keyframe at 0s holding the previous pose when needed).
  *   Channels the edit did not touch keep the pose shown at that moment.
+ * - Auto-key (`options.motionFrom`): a new keyframe's motion starts where the
+ *   playhead was parked before it moved here; a hold keyframe at that time
+ *   keeps the layer still between the previous keyframe and the motion.
  *
  * Returns the updated element, the keyframe written and its banner time.
  */
 export const applyCanvasKeyframe = (
     el: DesignElement,
-    updates: CanvasKeyframeUpdates,
+    rawUpdates: CanvasKeyframeUpdates,
     playheadTime: number,
     targetKeyframeId?: string,
+    options: RecordKeyframeOptions = {},
 ): { element: DesignElement; keyframeId: string; time: number } => {
+    let updates = rawUpdates;
     const syncRest = (item: DesignElement, kfTime: number): DesignElement =>
         kfTime <= KF_SNAP
             ? { ...item, x: updates.x !== undefined ? updates.x : item.x, y: updates.y !== undefined ? updates.y : item.y }
             : item;
+    const unwrapRotation = (ref: number | undefined) => {
+        if (options.nearestRotation && rawUpdates.rotation !== undefined && ref !== undefined) {
+            updates = { ...rawUpdates, rotation: nearestAngle(rawUpdates.rotation, ref) };
+        }
+    };
 
     // 1. A specific keyframe.
     const target = targetKeyframeId ? el.anim?.keyframes.find((k) => k.id === targetKeyframeId) : undefined;
     if (target) {
+        unwrapRotation(target.rotation ?? el.rotation ?? 0);
         const keyframes = el.anim!.keyframes.map((k) => (k.id === target.id ? setChannels(k, updates) : k));
         return {
             element: syncRest({ ...el, anim: { ...el.anim!, keyframes } }, target.time),
@@ -857,6 +932,7 @@ export const applyCanvasKeyframe = (
     const frames = [...(work.anim?.keyframes || [])].sort((a, b) => a.time - b.time);
     // The pose on screen at the playhead, before this edit.
     const before = frames.length > 0 ? samplePoseAt(frames, time, base) : base;
+    unwrapRotation(before.rotation);
 
     let keyframes: AnimationKeyframe[];
     let keyframeId: string;
@@ -882,6 +958,27 @@ export const applyCanvasKeyframe = (
                 blur: start.blur,
                 easing: 'power1.inOut',
             });
+        }
+        // Auto-key: hold still until the playhead's previous resting place, so
+        // the motion plays only over the stretch the playhead was moved across.
+        if (options.motionFrom != null && bakedIds.length === 0) {
+            const from = round2(options.motionFrom - offset);
+            const prevTime = Math.max(0, ...keyframes.filter((k) => k.time < time).map((k) => k.time));
+            if (from > prevTime + KF_SNAP && from < time - KF_SNAP) {
+                const pose = samplePoseAt(keyframes, from, base);
+                keyframes.push({
+                    id: `kf-hold-${Date.now()}-${Math.floor(Math.random() * 1e4)}`,
+                    time: from,
+                    x: pose.x,
+                    y: pose.y,
+                    scaleX: pose.scaleX,
+                    scaleY: pose.scaleY,
+                    rotation: pose.rotation,
+                    opacity: pose.opacity,
+                    blur: pose.blur,
+                    easing: 'none',
+                });
+            }
         }
         keyframeId = `kf-${Date.now()}-${Math.floor(Math.random() * 1e4)}`;
         keyframes.push(setChannels({
@@ -934,6 +1031,7 @@ export const useDesignStore = create<DesignState>((set, get) => ({
     autoKeyframe: false,
     autoKeyframeAtStart: false,
     playheadTime: 0,
+    autoKeyFrom: 0,
     isPlaying: false,
     previewPaused: false,
     canvasWidth: 300,
@@ -973,6 +1071,7 @@ export const useDesignStore = create<DesignState>((set, get) => ({
         selectedIds: [],
         selectedKeyframe: null,
         playheadTime: 0,
+        autoKeyFrom: 0,
         isPlaying: false,
         previewPaused: false,
         canvasWidth: 300,
@@ -1290,21 +1389,24 @@ export const useDesignStore = create<DesignState>((set, get) => ({
 
     toggleAutoKeyframe: () => set((state) => ({ autoKeyframe: !state.autoKeyframe })),
 
-    recordCanvasKeyframe: (elementId, updates, targetKeyframeId) =>
+    recordCanvasKeyframe: (elementId, updates, targetKeyframeId, options = {}) =>
         set((state) => {
             const el = state.elements.find((e) => e.id === elementId);
             if (!el) return state;
-            const result = applyCanvasKeyframe(el, updates, state.playheadTime, targetKeyframeId);
+            const result = applyCanvasKeyframe(el, updates, state.playheadTime, targetKeyframeId, {
+                ...options,
+                motionFrom: options.motionFrom !== undefined ? options.motionFrom : state.autoKeyframe ? state.autoKeyFrom : null,
+            });
             const updatedElements = state.elements.map((item) => (item.id === elementId ? result.element : item));
             return {
                 ...saveHistory(state),
-                selectedKeyframe: { elementId, keyframeId: result.keyframeId },
+                ...(options.select === false ? {} : { selectedKeyframe: { elementId, keyframeId: result.keyframeId } }),
                 totalDuration: extendForNewKeyframe(state.totalDuration, result.time),
                 ...withActiveElements(state, updatedElements),
             };
         }),
 
-    recordCanvasKeyframes: (entries) =>
+    recordCanvasKeyframes: (entries, options = {}) =>
         set((state) => {
             const byId = new Map(entries.map((e) => [e.elementId, e]));
             let latest = 0;
@@ -1313,7 +1415,10 @@ export const useDesignStore = create<DesignState>((set, get) => ({
                 const entry = byId.get(item.id);
                 if (!entry) return item;
                 changed = true;
-                const result = applyCanvasKeyframe(item, entry.updates, state.playheadTime, entry.targetKeyframeId);
+                const result = applyCanvasKeyframe(item, entry.updates, state.playheadTime, entry.targetKeyframeId, {
+                    ...options,
+                    motionFrom: options.motionFrom !== undefined ? options.motionFrom : state.autoKeyframe ? state.autoKeyFrom : null,
+                });
                 latest = Math.max(latest, result.time);
                 return result.element;
             });
@@ -1325,9 +1430,18 @@ export const useDesignStore = create<DesignState>((set, get) => ({
             };
         }),
 
-        setPlayheadTime: (time) => set((state) => ({
-        playheadTime: Math.max(0, Math.min(time, state.totalDuration)),
-    })),
+    setPlayheadTime: (time, motionFrom) => set((state) => {
+        const next = Math.max(0, Math.min(time, state.totalDuration));
+        // Auto-key remembers where this move started: the scrub's start, or the
+        // old playhead when it had been resting (quick arrow-key steps count as
+        // one move).
+        const now = Date.now();
+        const moved = Math.abs(next - state.playheadTime) > KF_SNAP;
+        const settled = now - lastPlayheadMoveAt > PLAYHEAD_SETTLE_MS;
+        if (moved) lastPlayheadMoveAt = now;
+        const from = motionFrom !== undefined ? motionFrom : moved && settled ? state.playheadTime : state.autoKeyFrom;
+        return { playheadTime: next, autoKeyFrom: Math.max(0, Math.min(from, state.totalDuration)) };
+    }),
 
     setIsPlaying: (playing) => set((state) => {
         // During playback the Timeline drives the canvases directly (no store
@@ -1486,6 +1600,7 @@ export const useDesignStore = create<DesignState>((set, get) => ({
                 selectedIds: [],
                 selectedKeyframe: null,
                 playheadTime: 0,
+                autoKeyFrom: 0,
                 isPlaying: false,
                 canvasWidth: width,
                 canvasHeight: height,
@@ -1517,6 +1632,7 @@ export const useDesignStore = create<DesignState>((set, get) => ({
                 selectedIds: [],
                 selectedKeyframe: null,
                 playheadTime: 0,
+                autoKeyFrom: 0,
                 isPlaying: false,
                 previewPaused: false,
                 canvasWidth: template.canvasWidth || 300,
@@ -1577,6 +1693,7 @@ export const useDesignStore = create<DesignState>((set, get) => ({
                 selectedIds: [],
                 selectedKeyframe: null,
                 playheadTime: 0,
+                autoKeyFrom: 0,
                 isPlaying: false,
                 previewPaused: false,
                 canvasWidth: activeBoard?.width || project.canvasWidth || 300,

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Stage, Layer, Rect, Circle, Line, Text, Transformer, Image as KonvaImage, Group, Shape,
 } from 'react-konva';
-import { useDesignStore, getSelectedIds, type Artboard, type DesignElement } from '../../store/designStore';
+import { useDesignStore, getSelectedIds, planAutoKeyMotion, type Artboard, type DesignElement } from '../../store/designStore';
 import { LayoutGrid, Square, Link2, ZoomIn, ZoomOut } from 'lucide-react';
 import Konva from 'konva';
 import { toCanvas as htmlToCanvas } from 'html-to-image';
@@ -693,9 +693,13 @@ const MotionPath: React.FC<MotionPathProps> = ({ el, zoom, playheadTime, interac
   if (points.every((pt) => Math.abs(pt.x - first.x) < 0.5 && Math.abs(pt.y - first.y) < 0.5)) return null;
 
   const px = 1 / zoom; // one screen pixel in banner units
-  const handleEvents = (id: string, time: number) => ({
-    draggable: interactive,
-    listening: interactive,
+  // Where the layer is on screen now. A point sitting there (the layer holds
+  // still at that keyframe) lets clicks through, so grabbing the layer moves
+  // the layer at the playhead instead of silently dragging an earlier keyframe.
+  const here = samplePoseAt(frames, playheadTime - offset, base);
+  const handleEvents = (id: string, time: number, underLayer: boolean) => ({
+    draggable: interactive && !underLayer,
+    listening: interactive && !underLayer,
     onMouseDown: (e: Konva.KonvaEventObject<MouseEvent>) => { e.cancelBubble = true; },
     onClick: (e: Konva.KonvaEventObject<MouseEvent>) => { e.cancelBubble = true; onPick(id, time); },
     onTap: (e: Konva.KonvaEventObject<Event>) => { e.cancelBubble = true; onPick(id, time); },
@@ -733,6 +737,7 @@ const MotionPath: React.FC<MotionPathProps> = ({ el, zoom, playheadTime, interac
       />
       {points.map((pt, i) => {
         const current = Math.abs(pt.time - playheadTime) < 0.05;
+        const underLayer = drag?.id !== pt.id && Math.hypot(pt.x - here.x, pt.y - here.y) < 6 * px;
         const label = `${Math.round(pt.time * 100) / 100}s`;
         return (
           <Group key={pt.id}>
@@ -750,7 +755,7 @@ const MotionPath: React.FC<MotionPathProps> = ({ el, zoom, playheadTime, interac
                 stroke={PATH_COLOR}
                 strokeWidth={1.5 * px}
                 hitStrokeWidth={8 * px}
-                {...handleEvents(pt.id, pt.time)}
+                {...handleEvents(pt.id, pt.time, underLayer)}
               />
             ) : (
               <Circle
@@ -763,7 +768,7 @@ const MotionPath: React.FC<MotionPathProps> = ({ el, zoom, playheadTime, interac
                 stroke={PATH_COLOR}
                 strokeWidth={1.5 * px}
                 hitStrokeWidth={8 * px}
-                {...handleEvents(pt.id, pt.time)}
+                {...handleEvents(pt.id, pt.time, underLayer)}
               />
             )}
             <Text
@@ -804,6 +809,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     selectedIds,
     selectedKeyframe,
     autoKeyframe,
+    autoKeyFrom,
     updateElement,
     updateElements,
     selectElement,
@@ -1272,6 +1278,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
           rotation: Math.round(e.target.rotation()),
         },
         targetKf,
+        { nearestRotation: true },
       );
     } else {
       updateElement(id, { x: e.target.x(), y: e.target.y() });
@@ -1317,6 +1324,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
           rotation: Math.round(node.rotation()),
         },
         targetKf,
+        { nearestRotation: true },
       );
     } else {
       updateElement(id, {
@@ -1680,6 +1688,8 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
   const activeKfTarget = keyframeTarget(selectedId, selectedKeyframe, autoKeyframe);
   const hasKfAtPlayhead = hasKeyframeAt(selectedElement, playheadTime);
   const isEditingKeyframe = Boolean(activeKfTarget || (autoKeyframe && (playheadTime > 0.04 || hasKfAtPlayhead)));
+  // Auto-key: the stretch a recording here would animate over.
+  const autoKeyPlan = autoKeyframe && selectedElement ? planAutoKeyMotion(selectedElement, playheadTime, autoKeyFrom) : null;
 
   return (
     <div
@@ -1714,7 +1724,9 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
                 ? 'Select a layer, then drag or scale it'
                 : playheadTime <= 0.04
                   ? 'Sets the starting pose · move the playhead to animate'
-                  : 'Drag / scale / rotate to record'}
+                  : autoKeyPlan
+                    ? `Moves ${autoKeyPlan.start.toFixed(2)}s → ${playheadTime.toFixed(2)}s${autoKeyPlan.hold ? ' · holds still before' : ''}`
+                    : hasKfAtPlayhead ? 'Drag / scale / rotate to edit this keyframe' : 'Drag / scale / rotate to record'}
           </span>
         </div>
       )}

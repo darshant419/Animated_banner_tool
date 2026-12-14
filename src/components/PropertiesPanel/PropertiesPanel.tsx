@@ -1,8 +1,8 @@
 import React from 'react';
-import { useDesignStore, CLICK_TAG_NAMES, type DesignElement, type LinkClickTag } from '../../store/designStore';
+import { useDesignStore, CLICK_TAG_NAMES, type CanvasKeyframeUpdates, type DesignElement, type LinkClickTag } from '../../store/designStore';
 import { ISI_LIBRARY, findIsiLibraryEntry, getIsiLibraryEntry } from '../../templates/isiLibrary';
 import { createDockedPiStrip, isiContentPatch } from '../../templates/isiContent';
-import { EASINGS, canSpin } from '../../utils/keyframes';
+import { EASINGS, canSpin, getElementPoseAt } from '../../utils/keyframes';
 import { getAnimationGroupsForTab, animationLabel, isAnimistaLoop } from '../../utils/animations';
 import {
     buildClickTagPlanForElements,
@@ -20,7 +20,7 @@ import {
 import {
     ArrowUp, ArrowDown, ChevronsUp, ChevronsDown, Copy, Trash2,
     AlignLeft, AlignCenter, AlignRight,
-    Bold, Italic, Underline, Link as LinkIcon, Sparkles, Upload, ExternalLink, RotateCcw,
+    Bold, Italic, Underline, Link as LinkIcon, Sparkles, Upload, ExternalLink, RotateCcw, RotateCw,
     Lock, LockOpen, Proportions, Crop, X, Maximize2, Minimize2,
     Type, Image as ImageIcon, Square, Circle, Minus, Shapes, ScrollText, SeparatorHorizontal, Video, Code2, LayoutTemplate,
 } from 'lucide-react';
@@ -227,6 +227,10 @@ export const PropertiesPanel: React.FC = () => {
         clickTagTarget,
         setClickTag,
         projectId,
+        autoKeyframe,
+        playheadTime,
+        isPlaying,
+        recordCanvasKeyframe,
     } = useDesignStore();
 
     const [tab, setTab] = React.useState<Tab>('design');
@@ -286,6 +290,17 @@ export const PropertiesPanel: React.FC = () => {
     React.useEffect(() => {
         if (selectedKfId) setTab('animate');
     }, [selectedKfId]);
+
+    // Auto-key with the playhead past the start: the Layout fields show the
+    // pose at the playhead and record keyframes there, like a canvas edit.
+    const autoKeyLayout = Boolean(
+        selectedElement && autoKeyframe && !isPlaying && playheadTime > 0.04
+        && selectedElement.type !== 'isiScroll' && selectedElement.type !== 'piStrip',
+    );
+    const autoPose = autoKeyLayout && selectedElement ? getElementPoseAt(selectedElement, playheadTime, totalDuration) : null;
+    const recordPose = (updates: CanvasKeyframeUpdates) => {
+        if (selectedElement) recordCanvasKeyframe(selectedElement.id, updates, undefined, { select: false });
+    };
 
     // Updates the selected element.
     const update = (patch: Partial<DesignElement>) => {
@@ -532,9 +547,20 @@ export const PropertiesPanel: React.FC = () => {
 
             <Section id="layout" title="Layout">
                 <Grid>
-                    <NumberField prefix="X" value={Math.round(el.x)} onChange={(v) => v !== undefined && handleChange('x', v)} />
-                    <NumberField prefix="Y" value={Math.round(el.y)} onChange={(v) => v !== undefined && handleChange('y', v)} />
+                    <NumberField
+                        prefix="X"
+                        value={Math.round(autoPose ? autoPose.x : el.x)}
+                        onChange={(v) => v !== undefined && (autoPose ? recordPose({ x: v }) : handleChange('x', v))}
+                    />
+                    <NumberField
+                        prefix="Y"
+                        value={Math.round(autoPose ? autoPose.y : el.y)}
+                        onChange={(v) => v !== undefined && (autoPose ? recordPose({ y: v }) : handleChange('y', v))}
+                    />
                 </Grid>
+                {autoPose && (
+                    <Hint tone="warn">Auto-key: X, Y and Rotation record a keyframe at {playheadTime.toFixed(2)}s.</Hint>
+                )}
                 <div className={`grid gap-2 items-center ${isImage ? 'grid-cols-[1fr_auto_1fr]' : 'grid-cols-2'}`}>
                     <NumberField
                         prefix="W"
@@ -575,8 +601,8 @@ export const PropertiesPanel: React.FC = () => {
                         label="Rotation"
                         prefix="↻"
                         suffix="°"
-                        value={Math.round(el.rotation || 0)}
-                        onChange={(v) => v !== undefined && handleChange('rotation', v)}
+                        value={Math.round(autoPose ? autoPose.rotation : el.rotation || 0)}
+                        onChange={(v) => v !== undefined && (autoPose ? recordPose({ rotation: v }) : handleChange('rotation', v))}
                     />
                     {/* Rotation centre / transform origin: pivot for spin & rotate animations */}
                     <Field label="Pivot" hint="Pivot point for rotation, scale and spin animations">
@@ -600,6 +626,29 @@ export const PropertiesPanel: React.FC = () => {
                         </div>
                     </Field>
                 </div>
+                {autoPose && (
+                    <div data-autokey-spin className="flex items-center gap-2">
+                        <span className="text-[11px] text-gray-400 mr-auto" title="One full turn, ending at the playhead (starts where the shaded stretch on the timeline starts)">
+                            Spin one turn
+                        </span>
+                        <Button
+                            onClick={() => recordPose({ rotation: Math.round(autoPose.rotation) + 360 })}
+                            icon={<RotateCw size={12} />}
+                            title="Spin clockwise one full turn, ending at the playhead"
+                            data-spin-turn="cw"
+                        >
+                            360°
+                        </Button>
+                        <Button
+                            onClick={() => recordPose({ rotation: Math.round(autoPose.rotation) - 360 })}
+                            icon={<RotateCcw size={12} />}
+                            title="Spin anti-clockwise one full turn, ending at the playhead"
+                            data-spin-turn="ccw"
+                        >
+                            360°
+                        </Button>
+                    </div>
+                )}
             </Section>
 
             {isImage && el.src && (
