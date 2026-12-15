@@ -272,3 +272,21 @@ export const shiftElementTiming = (el: DesignElement, dt: number): Partial<Desig
     if (el.animations?.length) patch.animations = el.animations.map((b) => ({ ...b, start: clamp(b.start + dt) }));
     return patch;
 };
+
+/**
+ * The earliest of the times `shiftElementTiming` moves, or null when the layer
+ * has nothing to shift (no animation: it is on screen the whole banner). A
+ * group can be dragged back until this reaches 0 for one of its members;
+ * still layers in the group don't pin it at 0s.
+ */
+export const getShiftableStart = (el: DesignElement): number | null => {
+    const starts: number[] = [];
+    const hasEnter = (!!el.enterAnimation && el.enterAnimation !== 'none') || (!!el.animation && el.animation !== 'none');
+    const keyframes = el.anim?.keyframes ?? [];
+    if (hasEnter) starts.push(el.enterDelay ?? el.animationDelay ?? 0);
+    else if (keyframes.length) starts.push(Math.min(...keyframes.map((k) => k.time)));
+    else if (el.exitAnimation && el.exitAnimation !== 'none') starts.push(el.exitDelay || 0);
+    if (el.textAnimation) starts.push(el.textAnimationDelay || 0);
+    el.animations?.forEach((b) => starts.push(b.start));
+    return starts.length ? Math.max(0, Math.min(...starts)) : null;
+};

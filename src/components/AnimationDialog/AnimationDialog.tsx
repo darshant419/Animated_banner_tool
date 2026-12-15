@@ -3,7 +3,7 @@ import {
     X, Sparkles, Search, Layers,
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
     ArrowUpLeft, ArrowUpRight, ArrowDownLeft, ArrowDownRight,
-    Dot, Check, Zap, FastForward, RefreshCw, Type,
+    Dot, Check, Zap, FastForward, RefreshCw, Type, Pin,
 } from 'lucide-react';
 import { useDesignStore, getSelectedIds, type DesignElement } from '../../store/designStore';
 import {
@@ -13,9 +13,10 @@ import {
     getActiveDirection,
     resolvePresetForDirection,
     isAnimistaLoop,
+    getAnimistaDef,
     type AnimationDirection,
 } from '../../utils/animations';
-import { applyStaggeredDelays, type StaggerOrder } from '../../utils/keyframes';
+import { applyStaggeredDelays, pinAnimationStart, type PinTab, type StaggerOrder } from '../../utils/keyframes';
 import { getTextAnimation } from '../../utils/textAnimations';
 import { TextAnimationPanel } from './TextAnimationPanel';
 import { LoopCountControl } from '../Animation/LoopCountControl';
@@ -26,6 +27,8 @@ interface AnimationDialogProps {
     isOpen: boolean;
     onClose: () => void;
     initialTab?: AnimationStudioTab;
+    /** Second the Studio was opened at (playhead / double-clicked time): new animations start here. */
+    pinTime?: number;
 }
 
 // TheBrief-style color accents per animation type
@@ -65,6 +68,7 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
     isOpen,
     onClose,
     initialTab = 'in',
+    pinTime = 0,
 }) => {
     const {
         elements,
@@ -109,6 +113,22 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
         });
 
     const [activeTab, setActiveTab] = useState<AnimationStudioTab>(initialTab);
+    // Pin: a picked animation starts at the second the Studio was opened at.
+    // On by default unless that was the very start of the banner.
+    const [pinOn, setPinOn] = useState(pinTime > 0.04);
+    const pinTab = activeTab === 'in' || activeTab === 'loop' || activeTab === 'out' || activeTab === 'text' ? activeTab : null;
+    /** Timing patch that starts the `tab` animation of `el` (already carrying `updates`) at the pin. */
+    const pinPatch = (el: DesignElement, tab: PinTab, updates: Partial<DesignElement>): Partial<DesignElement> => {
+        if (!pinOn) return {};
+        // A group keeps its stagger: the earliest entrance lands on the pin.
+        const time = tab === 'in' && isMulti ? pinTime + (enterDelayOf(el) - groupStart) : pinTime;
+        return pinAnimationStart({ ...el, ...updates }, tab, time).patch;
+    };
+    // Where the current tab's animation would really start (a loop / exit
+    // waits for the entrance to finish).
+    const pinnedStart = pinOn && pinTab && selectedElement
+        ? pinAnimationStart(selectedElement, pinTab, pinTime).start
+        : null;
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedCategory, setSelectedCategory] = useState<string>('All');
     const [staggerGap, setStaggerGap] = useState(0.2);
@@ -184,19 +204,30 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                     updates.animation = presetId === 'none' ? undefined : presetId;
                     updates.animationLoop = false;
                 }
-                return updates;
+                return presetId === 'none' ? updates : { ...updates, ...pinPatch(el, 'in', updates) };
             });
             return;
         }
         if (activeTab === 'loop') {
-            updateTargets({
-                animation: presetId === 'none' ? undefined : presetId,
-                animationLoop: presetId !== 'none',
+            // Presets with their own pacing (Ken Burns: 5s, once, then hold)
+            // start from it; the duration / loop count stay editable after.
+            const def = presetId === 'none' ? undefined : getAnimistaDef(presetId);
+            updateTargets((el) => {
+                const updates: Partial<DesignElement> = {
+                    animation: presetId === 'none' ? undefined : presetId,
+                    animationLoop: presetId !== 'none',
+                    ...(def?.defaultDuration ? { animationDuration: def.defaultDuration } : {}),
+                    ...(def?.defaultPlays ? { animationLoopCount: def.defaultPlays } : {}),
+                };
+                return presetId === 'none' ? updates : { ...updates, ...pinPatch(el, 'loop', updates) };
             });
             return;
         }
         if (activeTab === 'out') {
-            updateTargets({ exitAnimation: presetId === 'none' ? undefined : presetId });
+            updateTargets((el) => {
+                const updates: Partial<DesignElement> = { exitAnimation: presetId === 'none' ? undefined : presetId };
+                return presetId === 'none' ? updates : { ...updates, ...pinPatch(el, 'out', updates) };
+            });
             return;
         }
     };
@@ -365,13 +396,38 @@ export const AnimationDialog: React.FC<AnimationDialogProps> = ({
                             </button>
                         );
                     })}
+                    {pinTab && selectedElement && (
+                        <button
+                            data-studio-pin
+                            aria-pressed={pinOn}
+                            onClick={() => setPinOn((v) => !v)}
+                            className="ml-auto shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition"
+                            style={{
+                                background: pinOn ? 'rgba(245, 158, 11, 0.14)' : 'transparent',
+                                border: `1px solid ${pinOn ? 'rgba(245, 158, 11, 0.55)' : 'rgb(var(--ui-700))'}`,
+                                color: pinOn ? '#f59e0b' : 'rgb(var(--ui-400))',
+                            }}
+                            title={pinOn
+                                ? `A picked animation starts at ${pinTime.toFixed(2)}s (where the playhead was). Click to keep each animation's own timing instead.`
+                                : `Click to start picked animations at ${pinTime.toFixed(2)}s (where the playhead was)`}
+                        >
+                            <Pin size={12} />
+                            {pinOn ? `Starts at ${pinTime.toFixed(2)}s` : `Pin to ${pinTime.toFixed(2)}s`}
+                            {pinOn && pinnedStart !== null && pinnedStart > pinTime + 0.005 && (
+                                <span style={{ color: 'rgb(var(--ui-400))' }}>· after entrance, {pinnedStart.toFixed(2)}s</span>
+                            )}
+                        </button>
+                    )}
                 </div>
 
                 {/* ── Content ──────────────────────────────────────────────── */}
                 {activeTab === 'text' ? (
                     <TextAnimationPanel
                         element={targets.find((el) => el.type === 'text') || selectedElement}
-                        onChange={(patch) => updateTargets(patch, targets.filter((el) => el.type === 'text'))}
+                        onChange={(patch) => updateTargets(
+                            (el) => (patch.textAnimation ? { ...patch, ...pinPatch(el, 'text', patch) } : patch),
+                            targets.filter((el) => el.type === 'text'),
+                        )}
                     />
                 ) : activeTab !== 'sequence' ? (
                     <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-y-auto md:overflow-visible">

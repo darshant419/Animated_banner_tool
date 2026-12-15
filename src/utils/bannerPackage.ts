@@ -40,6 +40,8 @@ import { buildWebFontLinkTags } from './webFonts';
 import { getCssBackground } from './shapeFill';
 import { getImageFilterCss, getTextShadowCss } from './imageEffects';
 import { getCropBackgroundCss } from './imageCrop';
+import { getCornerRadiusCss } from './cornerRadius';
+import { getIsiScrollPlan } from './isiScrollPlan';
 
 /**
  * Builds the exported HTML5 banner package (index.html + css/styles.css +
@@ -107,7 +109,9 @@ const BASE_CSS_LINES: string[] = [
     '.patient_link p { font-size: 10px; padding: 3px 5px 5px 11px; background-color: #E8FFF9; font-family: Arial, Helvetica, sans-serif; font-weight: bold; margin: 5px 0 10px 0; }',
     '.patient_link a { color: #000000; text-decoration: underline; text-underline-offset: 1px; font-weight: bold; }',
     '.isi_wrapper { background-color: #fff; display: block; overflow: hidden; padding-right: 10px; position: relative; }',
-    '.isi { padding-left: 10px; padding-bottom: 10px; padding-right: 4px; }',
+    // flow-root: the first heading's top margin stays inside .isi (no margin
+    // collapse), so scrollHeight covers all the copy and the scroll reaches the end.
+    '.isi { display: flow-root; padding-left: 10px; padding-bottom: 10px; padding-right: 4px; }',
     '.isi h2 { font-weight: 700; font-family: Arial, Helvetica, sans-serif; font-size: 12px; line-height: 14px; color: #006937; margin: 0; }',
     '.isi p { font-size: 12px; font-family: Arial, Helvetica, sans-serif; line-height: 14px; margin: 0 0 6px 0; color: #000; }',
     '.isi ul { font-family: Arial, Helvetica, sans-serif; font-size: 12px; line-height: 14px; padding-left: 11px; color: #000; margin-top: 0; margin-bottom: 4px; }',
@@ -184,7 +188,10 @@ export async function buildBannerPackage({
 }: BuildBannerPackageOptions): Promise<BannerPackage> {
     const cssLines: string[] = [
         ...BASE_CSS_LINES,
-        '#banner { position: relative; width: ' + canvasWidth + 'px; height: ' + canvasHeight + 'px; background: ' + canvasBackground + '; overflow: hidden; border: 1px solid #000000; }',
+        '#banner { position: relative; width: ' + canvasWidth + 'px; height: ' + canvasHeight + 'px; background: ' + canvasBackground + '; overflow: hidden; }',
+        // The 1px frame is drawn over the layers (an inside stroke, as in Figma). A border on
+        // #banner itself would shift every layer 1px right and down from its X / Y.
+        '#banner::after { content: ""; position: absolute; left: 0; top: 0; right: 0; bottom: 0; border: 1px solid #000000; pointer-events: none; z-index: 2147483647; }',
     ];
 
     const htmlBodyParts: string[] = [];
@@ -294,8 +301,8 @@ export async function buildBannerPackage({
             cssLines.push(
                 '#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 200) + 'px; z-index: ' + z + '; background: ' + bgCol + '; color: ' + fontCol + '; font-size: ' + (el.fontSize || 12) + 'px; font-family: ' + (el.isiFontFamily || 'Arial, Helvetica, sans-serif') + '; font-weight: ' + (el.isiFontWeight || 'normal') + '; font-style: ' + (el.isiFontStyle || 'normal') + '; line-height: ' + (getIsiLineHeight(el) ?? 1.4) + '; letter-spacing: ' + (el.isiLetterSpacing || 0) + 'px; border: ' + (el.isiBorderWidth || 0) + 'px solid ' + (el.isiBorderColor || 'transparent') + '; }',
                 '#' + id + ' .isi_wrapper { height: ' + bodyHeight + 'px; }',
-                '#' + id + ' .iScrollVerticalScrollbar { background-color: ' + scrollCol + '; border-top: 1px solid ' + scrollCol + '; border-bottom: 1px solid ' + scrollCol + '; right: ' + (el.isiScrollbarMarginRight ?? 3) + 'px !important; width: ' + (el.isiScrollbarWidth ?? 8) + 'px !important; height: ' + (el.isiScrollbarHeight ?? 66) + '% !important; margin-top: ' + (el.isiScrollbarMarginTop ?? 5) + 'px !important; padding: ' + (el.isiScrollbarPadding ?? 0) + 'px !important; }',
-                '#' + id + ' .iScrollIndicator { background: ' + indicatorCol + '; width: ' + getIsiThumbSize(el).width + 'px !important; height: ' + getIsiThumbSize(el).height + 'px !important; }',
+                '#' + id + ' .iScrollVerticalScrollbar { background-color: ' + scrollCol + '; border-top: 1px solid ' + scrollCol + '; border-bottom: 1px solid ' + scrollCol + '; right: ' + (el.isiScrollbarMarginRight ?? 3) + 'px !important; width: ' + (el.isiScrollbarWidth ?? 8) + 'px !important; height: ' + (el.isiScrollbarHeight ?? 66) + '% !important; margin-top: ' + (el.isiScrollbarMarginTop ?? 5) + 'px !important; padding: ' + (el.isiScrollbarPadding ?? 0) + 'px !important; box-sizing: border-box; }',
+                '#' + id + ' .iScrollIndicator { top: 0; background: ' + indicatorCol + '; width: ' + getIsiThumbSize(el).width + 'px !important; height: ' + getIsiThumbSize(el).height + 'px !important; }',
                 '#' + id + ' .isi .isi-logo { width: ' + logoWidth + 'px; }',
                 // Designer-controlled bullet spacing (gap / indent / hanging indent).
                 ...buildIsiBulletCss(id, el),
@@ -396,6 +403,7 @@ export async function buildBannerPackage({
                     scrollDuration: el.isiScrollDuration,
                     holdDuration: el.isiHoldDuration,
                     autoScroll: el.isiAutoStart !== false,
+                    ...getIsiScrollPlan(el),
                 }),
             );
 
@@ -442,7 +450,7 @@ export async function buildBannerPackage({
             );
         } else if ((el as any).type === 'rect') {
             htmlBodyParts.push('          <div id="' + id + '" class="element"></div>');
-            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 200) + 'px; z-index: ' + z + '; background: ' + getCssBackground(el) + '; border-radius: ' + (el.cornerRadius || 0) + 'px; ' + (el.stroke ? 'border: ' + (el.strokeWidth || 1) + 'px solid ' + el.stroke + ';' : '') + (getTextShadowCss(el) ? ' box-shadow: ' + getTextShadowCss(el) + ';' : '') + ' transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
+            cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 300) + 'px; height: ' + (el.height || 200) + 'px; z-index: ' + z + '; background: ' + getCssBackground(el) + '; border-radius: ' + getCornerRadiusCss(el) + '; ' + (el.stroke ? 'border: ' + (el.strokeWidth || 1) + 'px solid ' + el.stroke + ';' : '') + (getTextShadowCss(el) ? ' box-shadow: ' + getTextShadowCss(el) + ';' : '') + ' transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');
         } else if ((el as any).type === 'circle') {
             htmlBodyParts.push('          <div id="' + id + '" class="element"></div>');
             cssLines.push('#' + id + ' { position: absolute; left: ' + left + 'px; top: ' + top + 'px; width: ' + (el.width || 100) + 'px; height: ' + (el.width || 100) + 'px; z-index: ' + z + '; background: ' + getCssBackground(el) + '; border-radius: 50%; ' + (el.stroke ? 'border: ' + (el.strokeWidth || 1) + 'px solid ' + el.stroke + ';' : '') + (getTextShadowCss(el) ? ' box-shadow: ' + getTextShadowCss(el) + ';' : '') + ' transform-origin: ' + (el.transformOrigin || '50% 50%') + ' }');

@@ -8,6 +8,8 @@ interface LoopCountControlProps {
     onChange: (next: number | undefined) => void;
     accent?: string;
     disabled?: boolean;
+    /** Wording under the field for a play count (0 = forever). */
+    describe?: (plays: number) => string;
 }
 
 const QUICK_COUNTS = [1, 2, 3, 5];
@@ -17,7 +19,10 @@ const QUICK_COUNTS = [1, 2, 3, 5];
  * custom number. Shared by the Properties panel and the Animation Studio so
  * both surfaces edit `animationLoopCount` identically.
  */
-export const LoopCountControl: React.FC<LoopCountControlProps> = ({ value, onChange, accent = '#9b7df8', disabled }) => {
+const describePlays = (plays: number) =>
+    plays === 0 ? 'Loops until the banner ends' : `Plays ${plays} time${plays === 1 ? '' : 's'}, then holds`;
+
+export const LoopCountControl: React.FC<LoopCountControlProps> = ({ value, onChange, accent = '#9b7df8', disabled, describe = describePlays }) => {
     const plays = getLoopPlays(value);
     const forever = plays === 0;
 
@@ -35,7 +40,7 @@ export const LoopCountControl: React.FC<LoopCountControlProps> = ({ value, onCha
                     onClick={() => onChange(undefined)}
                     className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition"
                     style={chip(forever)}
-                    title="Loop until the banner ends"
+                    title={describe(0)}
                 >
                     <InfinityIcon size={12} />
                     Forever
@@ -71,7 +76,7 @@ export const LoopCountControl: React.FC<LoopCountControlProps> = ({ value, onCha
                     title="Custom number of plays (leave empty to loop forever)"
                 />
                 <span className="text-[10px] text-gray-500">
-                    {forever ? 'Loops until the banner ends' : `Plays ${plays} time${plays === 1 ? '' : 's'}, then holds`}
+                    {describe(plays)}
                 </span>
             </div>
         </div>

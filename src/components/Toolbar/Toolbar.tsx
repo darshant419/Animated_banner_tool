@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Plus, Type, Layers, Shapes, Layout, FileJson, ScrollText } from 'lucide-react';
 import { useDesignStore } from '../../store/designStore';
 import { getSafeElementPosition } from '../../utils/canvasPosition';
@@ -118,13 +119,15 @@ export const Toolbar: React.FC<ToolbarProps> = ({ activeTool, onToolChange }) =>
                 dataAttr="data-isi-tool"
                 onClick={(e) => handleToolClick('isi', e.currentTarget)}
             />
-            {isiMenuTop !== null && (
+            {/* Portalled to <body>: inside the toolbar (its own z-10 layer) the
+                menu was painted under an open side panel such as Insert. */}
+            {isiMenuTop !== null && createPortal(
                 <div
                     ref={isiMenuRef}
                     role="menu"
                     aria-label="Choose ISI content"
                     data-isi-menu
-                    className="fixed z-50 w-64 rounded-xl border border-ui-600 bg-ui-850 shadow-2xl p-1.5"
+                    className="fixed z-[1000] w-64 rounded-xl border border-ui-600 bg-ui-850 shadow-2xl p-1.5"
                     style={{ left: 76, top: isiMenuTop }}
                 >
                     <div className="px-2 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400">Add ISI</div>
@@ -146,7 +149,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({ activeTool, onToolChange }) =>
                             <span className="block mt-0.5 pl-4 text-[10.5px] leading-snug text-gray-400">{entry.description}</span>
                         </button>
                     ))}
-                </div>
+                </div>,
+                document.body,
             )}
             <ToolButton
                 icon={<Shapes size={20} />}

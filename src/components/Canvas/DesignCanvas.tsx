@@ -21,6 +21,7 @@ import { sanitizeRichText } from '../../utils/richText';
 import { getTextAnimation } from '../../utils/textAnimations';
 import { TextAnimationLayer, type TextAnimationSeeker } from './TextAnimationLayer';
 import { getKonvaFillProps, getLineDash } from '../../utils/shapeFill';
+import { getKonvaCornerRadius } from '../../utils/cornerRadius';
 import { IsiRichTextEditor } from '../Common/IsiRichTextEditor';
 import { getImageBlur, getTextShadowCss, isAspectRatioLocked } from '../../utils/imageEffects';
 import { getKonvaCrop } from '../../utils/imageCrop';
@@ -447,7 +448,7 @@ const ElementShape = memo(function ElementShape({
     // lets canvas clicks through to the layers under it; it is still
     // selectable from the Layers panel.
     listening: !(el.locked && el.opacity === 0),
-    cornerRadius: el.cornerRadius,
+    cornerRadius: getKonvaCornerRadius(el),
     stroke: el.stroke,
     strokeWidth: el.strokeWidth,
     shadowBlur: el.shadowBlur,
@@ -1700,9 +1701,12 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       style={{
         width: board.width * zoom,
         height: board.height * zoom,
-        // With the pasteboard the stage draws the artboard frame itself
-        // (the canvas covers this box's border).
-        border: bleed ? 'none' : '1px solid #000000',
+        // With the pasteboard the stage draws the artboard frame itself.
+        // Otherwise the frame is an inset outline painted over the stage, like
+        // Figma's inside stroke: a border would push the stage 1px right and
+        // down, so layers would sit off the X / Y typed for them.
+        outline: bleed ? 'none' : '1px solid #000000',
+        outlineOffset: bleed ? undefined : -1,
         boxSizing: 'border-box',
       }}
     >

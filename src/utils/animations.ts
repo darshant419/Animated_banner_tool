@@ -1,3 +1,4 @@
+import gsap from 'gsap';
 import type { AnimationKeyframe, DesignElement } from '../store/designStore';
 import type { ElementBaseState } from './keyframes';
 
@@ -18,6 +19,16 @@ export interface AnimistaDef {
     defaultEasing?: string;
     /** Auto-loop these presets when selected (attention / background styles). */
     loop?: boolean;
+    /**
+     * The preset samples its own motion curve into many short linear steps
+     * (easing already baked in), so a custom easing must not be stamped onto
+     * each step — it is handed to `frames` to shape the curve instead.
+     */
+    sampled?: boolean;
+    /** Duration (s) to start from when the preset is picked. */
+    defaultDuration?: number;
+    /** Plays to start from when the preset is picked (1 = once, then hold). */
+    defaultPlays?: number;
     frames: (base: ElementBaseState, duration: number, delay: number, el: DesignElement, customEasing?: string) => AnimationKeyframe[];
 }
 
@@ -119,6 +130,9 @@ interface RegisterOptions {
     supportedDirections?: string[];
     defaultEasing?: string;
     loop?: boolean;
+    sampled?: boolean;
+    defaultDuration?: number;
+    defaultPlays?: number;
 }
 
 const register = (
@@ -146,9 +160,12 @@ const register = (
         supportedDirections: opts.supportedDirections,
         defaultEasing: opts.defaultEasing || (type === 'in' ? 'power2.out' : type === 'out' ? 'power2.in' : 'power1.inOut'),
         loop: opts.loop ?? false,
+        sampled: opts.sampled,
+        defaultDuration: opts.defaultDuration,
+        defaultPlays: opts.defaultPlays,
         frames: (b, d, delay, el, customEasing) => {
-            const result = frames(b, d, delay, el);
-            if (customEasing) {
+            const result = frames(b, d, delay, el, customEasing);
+            if (customEasing && !opts.sampled) {
                 return result.map((f) => ({ ...f, easing: customEasing }));
             }
             return result;
@@ -580,16 +597,99 @@ register('spin-ccw', 'Anti-Clockwise Spin', 'Emphasis & Loop', (b, d, delay) =>
     ], 'none'), { loop: true, type: 'loop', description: 'Continuous anti-clockwise rotation' });
 
 // ---- KEN BURNS & BACKGROUND LOOPS ----
-const KEN_POS: Record<string, [number, number]> = {
-    top: [0, -30], bottom: [0, 30], left: [-30, 0], right: [30, 0],
-    'top-left': [-30, -30], 'top-right': [30, -30], 'bottom-left': [-30, 30], 'bottom-right': [30, 30],
+/**
+ * Animista's Ken Burns (animista.net/play/background/ken-burns), verbatim:
+ *   0%   { transform: scale(1)    translate(0, 0);   transform-origin: <from> }
+ *   100% { transform: scale(1.25) translate(tx, ty); transform-origin: <to> }
+ * played `5s ease-out both` — a slow push-in toward one edge that holds.
+ * Origins are fractions of the box; translate is in px, as in the CSS.
+ */
+const KEN_BURNS: Record<string, { from: [number, number]; to: [number, number]; t: [number, number] }> = {
+    top: { from: [0.5, 0.16], to: [0.5, 0], t: [0, -15] },
+    right: { from: [0.84, 0.5], to: [1, 0.5], t: [20, 0] },
+    bottom: { from: [0.5, 0.84], to: [0.5, 1], t: [0, 15] },
+    left: { from: [0.16, 0.5], to: [0, 0.5], t: [-20, 15] },
+    'top-right': { from: [0.84, 0.16], to: [1, 0], t: [20, -15] },
+    'bottom-right': { from: [0.84, 0.84], to: [1, 1], t: [20, 15] },
+    'bottom-left': { from: [0.16, 0.84], to: [0, 1], t: [-20, 15] },
+    'top-left': { from: [0.16, 0.16], to: [0, 0], t: [-20, -15] },
 };
-Object.entries(KEN_POS).forEach(([pos, [dx, dy]]) => {
-    register(`kenburns-${pos}`, `Ken Burns Pan (${pos.replace('-', ' ')})`, 'Ken Burns (Background)', (b, d, delay) =>
-        cycle(b, d, delay, [
-            { scaleX: 1.2, scaleY: 1.2, x: b.x - dx, y: b.y - dy },
-            { scaleX: 1, scaleY: 1, x: b.x, y: b.y },
-        ], 'sine.inOut'), { loop: true, type: 'loop', description: 'Cinematic slow camera drift' });
+export const KEN_BURNS_SCALE = 1.25;
+/** CSS `ease-out` (Animista's default timing for Ken Burns). */
+export const KEN_BURNS_EASE = 'ease-out';
+const KEN_BURNS_STEPS = 20;
+
+/** y of a CSS cubic-bezier(x1, y1, x2, y2) at time x (0..1). */
+const cubicBezierAt = (x1: number, y1: number, x2: number, y2: number, x: number): number => {
+    const bez = (a: number, b: number, u: number) => 3 * a * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + u ** 3;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 40; i++) {
+        const mid = (lo + hi) / 2;
+        if (bez(x1, x2, mid) < x) lo = mid;
+        else hi = mid;
+    }
+    return bez(y1, y2, (lo + hi) / 2);
+};
+
+/** Progress curve for a sampled preset: CSS keywords exactly, anything else through GSAP. */
+const progressCurve = (easing: string | undefined): ((t: number) => number) => {
+    switch (easing || KEN_BURNS_EASE) {
+        case 'ease-out': return (t) => cubicBezierAt(0, 0, 0.58, 1, t);
+        case 'ease-in': return (t) => cubicBezierAt(0.42, 0, 1, 1, t);
+        case 'ease-in-out': return (t) => cubicBezierAt(0.42, 0, 0.58, 1, t);
+        case 'ease': return (t) => cubicBezierAt(0.25, 0.1, 0.25, 1, t);
+        case 'linear':
+        case 'none': return (t) => t;
+        default: {
+            const ease = gsap.parseEase(easing as string);
+            return typeof ease === 'function' ? ease : (t) => t;
+        }
+    }
+};
+
+/**
+ * The layer's pose at Ken Burns progress `p` (0..1, already eased). x/y are
+ * the layer's centre, so the CSS transform about a moving origin becomes a
+ * centre offset: Δ = (s − 1)(centre − origin) + s·translate, turned with the
+ * layer's rotation.
+ */
+export const kenBurnsPose = (b: ElementBaseState, el: DesignElement, pos: string, p: number) => {
+    const spec = KEN_BURNS[pos];
+    const w = (el.width || 0) * Math.abs(b.scaleX || 1);
+    const h = (el.height || 0) * Math.abs(b.scaleY || 1);
+    const s = 1 + (KEN_BURNS_SCALE - 1) * p;
+    const ox = spec.from[0] + (spec.to[0] - spec.from[0]) * p;
+    const oy = spec.from[1] + (spec.to[1] - spec.from[1]) * p;
+    const dx = (s - 1) * (0.5 - ox) * w + s * spec.t[0] * p;
+    const dy = (s - 1) * (0.5 - oy) * h + s * spec.t[1] * p;
+    const rad = ((b.rotation || 0) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    return {
+        x: b.x + dx * cos - dy * sin,
+        y: b.y + dx * sin + dy * cos,
+        scaleX: b.scaleX * s,
+        scaleY: b.scaleY * s,
+    };
+};
+
+Object.keys(KEN_BURNS).forEach((pos) => {
+    register(`kenburns-${pos}`, `Ken Burns (${pos.replace('-', ' ')})`, 'Ken Burns (Background)', (b, d, delay, el, easing) => {
+        const curve = progressCurve(easing);
+        return Array.from({ length: KEN_BURNS_STEPS + 1 }, (_, i) => {
+            const t = i / KEN_BURNS_STEPS;
+            return kf(delay + d * t, { ...b, ...kenBurnsPose(b, el, pos, curve(t)), easing: 'none' });
+        });
+    }, {
+        loop: true,
+        type: 'loop',
+        sampled: true,
+        defaultEasing: KEN_BURNS_EASE,
+        defaultDuration: 5,
+        defaultPlays: 1,
+        description: 'Slow cinematic push-in toward one edge, then holds (Animista Ken Burns)',
+    });
 });
 
 // ===========================================================================

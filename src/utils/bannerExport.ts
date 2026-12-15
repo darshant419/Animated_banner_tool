@@ -1163,6 +1163,9 @@ export const buildTextAnimationEvents = (opts: {
  * Hovering pauses that clock (leaving resumes it from the same spot), and any
  * manual wheel / drag hands the clock back at the newly scrolled position.
  */
+/** Seconds, rounded to the millisecond, for the generated script. */
+const round3 = (v: number): number => Math.round(v * 1000) / 1000;
+
 export const buildIsiScrollEvent = (opts: {
     contentId: string;
     indicatorId: string;
@@ -1176,7 +1179,13 @@ export const buildIsiScrollEvent = (opts: {
      * the user scrolls it — but the manual wheel / scrollbar handlers remain.
      */
     autoScroll?: boolean;
+    /** Passes top -> bottom; 0 / unset = loop forever (see getIsiScrollPlan). */
+    plays?: number;
+    /** After the last pass: back to the top after the hold (default) or stay at the end. */
+    ending?: 'top' | 'stay';
 }): string => {
+    const plays = Math.max(0, Math.round(opts.plays || 0));
+    const ending = opts.ending ?? 'top';
     const scrollDuration = Math.max(1, opts.scrollDuration || 60);
     const holdDuration = Math.max(0, opts.holdDuration ?? 3);
     const autoScroll = opts.autoScroll !== false;
@@ -1184,16 +1193,25 @@ export const buildIsiScrollEvent = (opts: {
     // Manual handlers attach immediately when there is no auto pass to wait for.
     const time = autoScroll ? Math.max(0, Math.round(opts.startDelayMs)) : 0;
     // Re-point the auto clock at a manual position so the pass resumes smoothly.
-    const resyncClock = autoScroll ? 'elapsed = (scrollY / maxScroll) * ' + scrollDuration + ';' : '';
+    // Keeps the pass number: only the position inside the current pass moves.
+    const resyncClock = autoScroll
+        ? 'elapsed = Math.floor(elapsed / ' + cycleSeconds + ') * ' + cycleSeconds + ' + (maxScroll() > 0 ? (scrollY / maxScroll()) * ' + scrollDuration + ' : 0);'
+        : '';
 
     const lines: string[] = [
         '      { time: ' + time + ', action: () => {',
         '        const content = document.getElementById(' + jsStringLiteral(opts.contentId) + ');',
         '        const indicator = document.getElementById(' + jsStringLiteral(opts.indicatorId) + ');',
-        '        if (content && content.parentElement) {',
+        // Set up once: a looping banner re-runs every timeline entry each cycle,
+        // which would stack scroll clocks and handlers on the tray.
+        '        if (content && content.parentElement && !content.getAttribute("data-isi-scroll")) {',
+        '          content.setAttribute("data-isi-scroll", "on");',
         '          const parent = content.parentElement;',
-        '          const maxScroll = content.scrollHeight - parent.clientHeight;',
-        '          if (maxScroll > 0) {',
+        // Measured live: the logo and web fonts can finish loading after the
+        // pass starts and change the copy's height, so a value taken once would
+        // leave the copy and the thumb out of step.
+        '          const maxScroll = () => Math.max(0, content.scrollHeight - parent.clientHeight);',
+        '          {',
         '            const track = parent.querySelector(".iScrollVerticalScrollbar");',
         '            const tray = content.closest(".isi-main") || parent;',
         '            var scrollY = 0;',
@@ -1206,13 +1224,17 @@ export const buildIsiScrollEvent = (opts: {
         // keeps the content and the indicator in lockstep. The auto clock, the
         // mouse wheel and the scrollbar drag all funnel through here.
         '            const applyScroll = (px) => {',
-        '              scrollY = Math.max(0, Math.min(maxScroll, px));',
+        '              const max = maxScroll();',
+        '              scrollY = Math.max(0, Math.min(max, px));',
         '              content.style.transform = "translateY(" + (-scrollY) + "px)";',
         '              if (indicator && track) {',
-        '                const indicatorY = (scrollY / maxScroll) * (track.clientHeight - (indicator.clientHeight || 13));',
+        '                const travel = Math.max(0, track.clientHeight - (indicator.offsetHeight || 13));',
+        '                const indicatorY = max > 0 ? (scrollY / max) * travel : 0;',
         '                indicator.style.transform = "translateY(" + indicatorY + "px)";',
         '              }',
         '            };',
+        // Keep the thumb in place when the copy's height changes (late fonts / logo).
+        '            if (typeof ResizeObserver !== "undefined") new ResizeObserver(function () { applyScroll(scrollY); }).observe(content);',
     );
 
     if (autoScroll) {
@@ -1225,6 +1247,7 @@ export const buildIsiScrollEvent = (opts: {
     lines.push(
         // Mouse wheel over the tray scrolls it by hand (and never scrolls the page).
         '            tray.addEventListener("wheel", function (e) {',
+        '              if (maxScroll() <= 0) return;',
         '              e.preventDefault();',
         '              applyScroll(scrollY + e.deltaY * 0.5);',
     );
@@ -1238,8 +1261,10 @@ export const buildIsiScrollEvent = (opts: {
         '              const dragScrollTo = (clientY) => {',
         '                const rect = track.getBoundingClientRect();',
         '                if (rect.height <= 0) return;',
-        '                const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));',
-        '                applyScroll(ratio * maxScroll);',
+        // The thumb's centre follows the pointer (same mapping as the editor).
+        '                const thumb = indicator ? indicator.offsetHeight || 13 : 0;',
+        '                const ratio = Math.max(0, Math.min(1, (clientY - rect.top - thumb / 2) / Math.max(1, rect.height - thumb)));',
+        '                applyScroll(ratio * maxScroll());',
     );
     if (autoScroll) lines.push('                ' + resyncClock);
     lines.push(
@@ -1270,11 +1295,17 @@ export const buildIsiScrollEvent = (opts: {
             '              last = timestamp;',
             '              if (paused) { requestAnimationFrame(animate); return; }',
             '              elapsed += dt;',
-            '              // ISI own clock: scroll top->bottom, hold at the bottom, then reset.',
+            '              // ISI own clock: scroll top->bottom, hold at the bottom, then reset' +
+                (plays > 0 ? ' (' + plays + ' pass' + (plays === 1 ? '' : 'es') + ', then ' + (ending === 'top' ? 'rest at the top).' : 'stay at the end).') : ', forever.'),
+            // Counted passes: stop once the last pass is over (after its hold
+            // for 'top'; as soon as it reaches the bottom for 'stay').
+            ...(plays > 0
+                ? ['              if (elapsed >= ' + round3(ending === 'top' ? plays * cycleSeconds : (plays - 1) * cycleSeconds + scrollDuration) + ') { applyScroll(' + (ending === 'top' ? '0' : 'maxScroll()') + '); return; }']
+                : []),
             '              const cycle = ' + cycleSeconds + ';',
             '              const phase = elapsed % cycle;',
             '              const progress = phase < ' + scrollDuration + ' ? phase / ' + scrollDuration + ' : 1;',
-            '              applyScroll(maxScroll * progress);',
+            '              applyScroll(maxScroll() * progress);',
             '              requestAnimationFrame(animate);',
             '            };',
             '            requestAnimationFrame(animate);',

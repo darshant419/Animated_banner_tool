@@ -1,5 +1,6 @@
 import type { DesignElement } from '../../store/designStore';
 import {
+    getShowAt,
     getElementAnimationSegments,
     getKeyframeOffset,
     getLoopPlays,
@@ -104,7 +105,8 @@ export const buildTrackModel = (el: DesignElement, totalDuration: number): Track
     // Before its entrance (or its text effect, which reveals the text) a
     // layer is hidden, so the pill starts there; without either it is on
     // screen from the first frame.
-    const lifeStart = starts.length ? Math.min(...starts) : 0;
+    // A layer with no entrance can be set to appear later (`showAt`).
+    const lifeStart = Math.max(starts.length ? Math.min(...starts) : 0, enter ? 0 : getShowAt(el));
     const lifeEnd = exit ? exit.end : totalDuration;
 
     return {

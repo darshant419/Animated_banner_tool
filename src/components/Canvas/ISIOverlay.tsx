@@ -12,6 +12,7 @@ import {
   hasPiExtras,
   splitAtIsiLogoMarker,
 } from '../../utils/bannerExport';
+import { getIsiScrollPlan } from '../../utils/isiScrollPlan';
 interface ISIOverlayProps {
   element: DesignElement;
   isActive: boolean;
@@ -57,6 +58,8 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
   // banner reads). The indicator travels over exactly this, so it reaches the
   // bottom of the track when the content reaches its end.
   const trackRef = useRef<HTMLDivElement>(null);
+  // The scrolling body (.isi_wrapper): the tray minus a docked PI bar.
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const [trackHeight, setTrackHeight] = useState(0);
 
   // Pinned PI header: a strip with dockedIsiId === this tray's id (and still
@@ -84,19 +87,24 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
   // Once the content has scrolled fully to the bottom it holds there before
   // snapping back to the top, so the last lines stay readable.
   const holdDurationS = Math.max(0, element.isiHoldDuration ?? 3);
+  // How many passes (0 = forever), and where it rests after the last one.
+  const { plays, ending } = getIsiScrollPlan(element);
 
-  const latestRef = useRef({ element, scrollDurationS, holdDurationS, autoScroll, startDelayS });
+  const latestRef = useRef({ element, scrollDurationS, holdDurationS, autoScroll, startDelayS, plays, ending });
 
   useEffect(() => {
-    latestRef.current = { element, scrollDurationS, holdDurationS, autoScroll, startDelayS };
-  }, [element, scrollDurationS, holdDurationS, autoScroll, startDelayS]);
+    latestRef.current = { element, scrollDurationS, holdDurationS, autoScroll, startDelayS, plays, ending };
+  }, [element, scrollDurationS, holdDurationS, autoScroll, startDelayS, plays, ending]);
 
   const getMaxScroll = useCallback((): number => {
     const content = contentRef.current;
-    const container = containerRef.current;
-    if (!content || !container) return 0;
-    // No header band sits inside the tray any more, so the whole content scrolls.
-    return content.scrollHeight - container.clientHeight;
+    const wrapper = wrapperRef.current;
+    if (!content || !wrapper) return 0;
+    // Measured against the scrolling body, not the whole tray: a docked PI bar
+    // takes the top of the tray, and the scrollbar thumb maps the same range
+    // (contentHeight - bodyHeight), so the copy and the thumb stay in step and
+    // both reach the bottom together.
+    return Math.max(0, content.scrollHeight - wrapper.clientHeight);
   }, []);
 
   // Manual scroll writer (wheel / scrollbar drag) — kept in sync so the auto
@@ -120,15 +128,21 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
   const isiClockRef = useRef(0);        // seconds since the current pass began
   const isHoveredRef = useRef(false);
   const [isHovered, setIsHovered] = useState(false);
+  // Passes completed so far; once the last one is done the clock stops moving the tray.
+  const passesDoneRef = useRef(0);
+  const finishedRef = useRef(false);
 
   useEffect(() => {
     isHoveredRef.current = isHovered;
   }, [isHovered]);
 
   useEffect(() => {
-    // Restart the ISI's own clock whenever auto-scroll or the start delay
-    // changes, so a newly configured delay counts from now.
+    // Restart the ISI's own clock whenever auto-scroll, the start delay or the
+    // ending changes, so a newly configured delay counts from now.
     ownClockRef.current = 0;
+    isiClockRef.current = 0;
+    passesDoneRef.current = 0;
+    finishedRef.current = false;
 
     if (!autoScroll) {
       // Auto-scroll disabled → static tray parked at the top.
@@ -143,10 +157,11 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
       const dt = Math.min((now - lastFrameRef.current) / 1000, 0.1);
       lastFrameRef.current = now;
 
-      const { scrollDurationS: dur, holdDurationS: hold } = latestRef.current;
+      const { scrollDurationS: dur, holdDurationS: hold, plays: total, ending: rest } = latestRef.current;
+      const lastPass = total > 0 && passesDoneRef.current >= total - 1;
       const maxScroll = getMaxScroll();
 
-      if (maxScroll > 0 && !isHoveredRef.current) {
+      if (maxScroll > 0 && !isHoveredRef.current && !finishedRef.current) {
         // Advance the ISI tray's OWN clock — the banner playhead is never read.
         ownClockRef.current += dt;
 
@@ -159,15 +174,20 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
           isiClockRef.current += dt;
           const scrollEnd = dur;
           const holdEnd = dur + hold;
-          if (isiClockRef.current >= holdEnd) {
-            // Hold finished → snap back to the top and start the next pass.
+          if (!(lastPass && rest === 'stay') && isiClockRef.current >= holdEnd) {
+            // Hold finished → back to the top: start the next pass, or stop
+            // there after the last one.
             isiClockRef.current = 0;
             manualOffsetRef.current = null;
             applyScroll(0);
+            passesDoneRef.current += 1;
+            if (lastPass) finishedRef.current = true;
           } else if (isiClockRef.current >= scrollEnd) {
-            // Reached the bottom → hold there so the last lines stay readable.
+            // Reached the bottom → hold there so the last lines stay readable
+            // (after the last pass, 'stay' holds for good).
             manualOffsetRef.current = null;
             applyScroll(maxScroll);
+            if (lastPass && rest === 'stay') finishedRef.current = true;
           } else if (manualOffsetRef.current === null) {
             applyScroll((maxScroll * isiClockRef.current) / dur);
           }
@@ -187,7 +207,19 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
       lastFrameRef.current = null;
     };
     return cancel;
-  }, [autoScroll, startDelayS, applyScroll, getMaxScroll]);
+  }, [autoScroll, startDelayS, plays, ending, applyScroll, getMaxScroll]);
+
+  // A counted run replays from the top whenever Play starts, the way the
+  // exported banner runs it on load. (A tray that loops forever keeps going.)
+  useEffect(() => {
+    if (!isAnimating || !autoScroll || latestRef.current.plays === 0) return;
+    ownClockRef.current = 0;
+    isiClockRef.current = 0;
+    passesDoneRef.current = 0;
+    finishedRef.current = false;
+    manualOffsetRef.current = null;
+    applyScroll(0);
+  }, [isAnimating, autoScroll, applyScroll]);
 
   // Calculate effective padding (individual sides override single value)
   const paddingTop = element.isiPaddingTop ?? element.isiPadding ?? 10;
@@ -413,7 +445,7 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
   // tray's top and the body scrolls in the space below it.
   const trayHeight = element.height || 200;
   const bodyHeight = Math.max(0, trayHeight - pinnedHeight);
-  const maxScroll = contentHeight - bodyHeight;
+  const maxScroll = Math.max(0, contentHeight - bodyHeight);
   const logoWidth = element.isiLogoWidth || 187;
   const thumbSize = getIsiThumbSize(element);
   const INDICATOR_HEIGHT = thumbSize.height;
@@ -423,7 +455,10 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
     ? inlineLogo[0] + inlineLogoHtml(element.isiLogoSrc!, logoWidth, element.isiLogoLink) + inlineLogo[1]
     : element.isiText || '';
   const indicatorTravel = Math.max(0, trackHeight - INDICATOR_HEIGHT);
-  const indicatorTop = maxScroll > 0 ? Math.min(1, Math.max(0, scrollY / maxScroll)) * indicatorTravel : 0;
+  // The content offset and the thumb come from the same clamped value, so they
+  // can never disagree (e.g. right after the copy gets shorter).
+  const shownScroll = Math.min(Math.max(0, scrollY), maxScroll);
+  const indicatorTop = maxScroll > 0 ? (shownScroll / maxScroll) * indicatorTravel : 0;
 
   return (
     <div
@@ -520,12 +555,15 @@ export const ISIOverlay: React.FC<ISIOverlayProps> = ({ element, isAnimating = f
           )}
         </div>
       )}
-      <div className="isi_wrapper" style={{ position: 'relative', height: bodyHeight, paddingRight: 10, overflow: 'hidden' }}>
+      <div ref={wrapperRef} className="isi_wrapper" style={{ position: 'relative', height: bodyHeight, paddingRight: 10, overflow: 'hidden' }}>
         <div
           ref={contentRef}
           className="isi"
           style={{ 
-            transform: `translateY(-${scrollY}px)`, 
+            transform: `translateY(-${shownScroll}px)`,
+            // Keeps the first heading's top margin inside the box (no margin
+            // collapse) so scrollHeight covers all the copy — matches the export.
+            display: 'flow-root',
             transition: 'transform 0.1s linear', 
             width: element.width ? element.width - 14 : 280,
             paddingTop: `${paddingTop}px`,

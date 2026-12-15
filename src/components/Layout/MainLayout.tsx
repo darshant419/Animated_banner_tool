@@ -9,6 +9,7 @@ import { VariationsPanel } from '../Variations/VariationsPanel';
 import { TemplatesPanel } from '../TemplatesPanel/TemplatesPanel';
 import { AssetsPanel } from '../AssetsPanel/AssetsPanel';
 import { LayersPanel } from '../LayersPanel/LayersPanel';
+import { SidePanelSlot, PANEL_SLIDE_EASE, PANEL_SLIDE_MS } from './SidePanelSlot';
 import { Timeline } from '../Timeline/Timeline';
 import { AnimationDialog, type AnimationStudioTab } from '../AnimationDialog/AnimationDialog';
 import { ImageCropHost } from '../ImageCrop/ImageCropDialog';
@@ -22,6 +23,10 @@ import { EditorHeader } from './EditorHeader';
 import { useMediaQuery, BREAKPOINTS } from '../../hooks/useMediaQuery';
 import { useProjectAutosave } from '../../hooks/useProjectAutosave';
 import { navigate } from '../../router/hashRouter';
+import { hasLayerClipboard, readLayerClipboard } from '../../utils/layerClipboard';
+
+/** Longest the Preview button waits for the save before opening the preview anyway. */
+const PREVIEW_SAVE_WAIT_MS = 8000;
 
 type MainLayoutProps = {
     mode: AppMode;
@@ -77,6 +82,9 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
     const [campaignSelection, setCampaignSelection] = useState<Set<string>>(new Set());
     const [isAnimationStudioOpen, setIsAnimationStudioOpen] = useState(false);
     const [animationStudioTab, setAnimationStudioTab] = useState<AnimationStudioTab>('in');
+    // The playhead (or the double-clicked second) when the Studio opened: new
+    // animations start there. Each opening remounts the Studio (fresh toggle).
+    const [studioPin, setStudioPin] = useState({ time: 0, opening: 0 });
     const [saveSuccess, setSaveSuccess] = useState(false);
     const [showTemplateDialog, setShowTemplateDialog] = useState(false);
     const [savingTemplate, setSavingTemplate] = useState(false);
@@ -88,6 +96,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
             if (customEvent.detail?.tab) {
                 setAnimationStudioTab(customEvent.detail.tab);
             }
+            const time = typeof customEvent.detail?.time === 'number'
+                ? customEvent.detail.time
+                : useDesignStore.getState().playheadTime;
+            setStudioPin((prev) => ({ time, opening: prev.opening + 1 }));
             setIsAnimationStudioOpen(true);
         };
         window.addEventListener('open-animation-studio', handleOpenStudio as EventListener);
@@ -155,16 +167,38 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
         const id = useDesignStore.getState().projectId;
         if (!id) return;
         useDesignStore.getState().setIsPlaying(false);
+        const url = `${window.location.origin}${window.location.pathname}${window.location.search}#/banners/${id}/preview`;
         const previewWindow = window.open('', `banner-preview-${id}`);
-        if (previewWindow) {
+        // The named window may be a preview opened earlier: it keeps showing
+        // the app until it reloads below. Only a brand-new blank window gets
+        // the "saving" placeholder (writing into the app's page would wipe it).
+        const isBlank = (() => {
+            try { return !!previewWindow && previewWindow.location.href === 'about:blank'; } catch { return false; }
+        })();
+        if (previewWindow && isBlank) {
             previewWindow.document.title = 'Preparing preview…';
             previewWindow.document.body.style.cssText = 'margin:0;display:grid;place-items:center;height:100vh;font:13px system-ui,sans-serif;color:#888;background:#111';
             previewWindow.document.body.textContent = 'Saving the latest changes…';
         }
-        await saveNow({ thumbnail: 'skip' });
-        const url = `${window.location.origin}${window.location.pathname}${window.location.search}#/banners/${id}/preview`;
+        try {
+            // A save waits for the server to confirm; on a slow or dropped
+            // connection that can take forever, so don't hold the preview hostage.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const timeout = new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), PREVIEW_SAVE_WAIT_MS); });
+            const result = await Promise.race([saveNow({ thumbnail: 'skip' }), timeout]);
+            clearTimeout(timer);
+            if (result === 'timeout') console.warn('Preview: save still running, opening the last saved version');
+        } catch (err) {
+            // Open the preview anyway: it shows the last saved version.
+            console.warn('Preview: save before opening failed', err);
+        }
         if (previewWindow && !previewWindow.closed) {
-            previewWindow.location.href = url;
+            let sameUrl = false;
+            try { sameUrl = previewWindow.location.href === url; } catch { /* other origin: just navigate */ }
+            // Setting the same URL only changes the #hash (no reload), so an
+            // already-open preview must be reloaded to pick up the new save.
+            if (sameUrl) previewWindow.location.reload();
+            else previewWindow.location.href = url;
             previewWindow.focus();
         } else {
             navigate(`/banners/${id}/preview`);
@@ -220,6 +254,13 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
         }
     };
 
+    // Layers copied in another editor tab can be pasted here too.
+    useEffect(() => {
+        const sync = () => useDesignStore.setState({ clipboardLayers: readLayerClipboard()?.elements.length ?? 0 });
+        window.addEventListener('storage', sync);
+        return () => window.removeEventListener('storage', sync);
+    }, []);
+
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             const isCtrlOrCmd = e.ctrlKey || e.metaKey;
@@ -247,6 +288,18 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                     e.preventDefault();
                     if (ids.length === 1) duplicateElement(ids[0]);
                     else store.duplicateElements(ids);
+                } else if (isCtrlOrCmd && !e.shiftKey && (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'x')) {
+                    // Copy / cut whole layers (with their animations) — they
+                    // paste into any size or banner. Selected page text keeps
+                    // the browser's own copy.
+                    if (ids.length === 0 || window.getSelection()?.toString()) return;
+                    e.preventDefault();
+                    if (e.key.toLowerCase() === 'x') store.cutElements(ids);
+                    else store.copyElements(ids);
+                } else if (isCtrlOrCmd && !e.shiftKey && e.key.toLowerCase() === 'v') {
+                    if (!hasLayerClipboard()) return;
+                    e.preventDefault();
+                    store.pasteElements();
                 } else if (isCtrlOrCmd && e.key.toLowerCase() === 'g') {
                     // Ctrl/Cmd + G groups the selection, + Shift ungroups it.
                     e.preventDefault();
@@ -290,13 +343,15 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
         if (selectedId && isMd && !isXl) setPropsOpen(true);
     }, [selectedId, isMd, isXl]);
 
-    const sidePanel =
-        activeTool === 'insert' ? <InsertPanel onClose={() => setActiveTool('select')} /> :
-        activeTool === 'layers' ? <LayersPanel /> :
-        activeTool === 'assets' ? <AssetsPanel /> :
-        activeTool === 'templates' ? <TemplatesPanel /> :
-        activeTool === 'variations' ? <VariationsPanel /> :
-        null;
+    const PANEL_TOOLS = ['insert', 'layers', 'assets', 'templates', 'variations'] as const;
+    type PanelTool = (typeof PANEL_TOOLS)[number];
+    const panelTool = (PANEL_TOOLS as readonly string[]).includes(activeTool) ? (activeTool as PanelTool) : null;
+    const renderSidePanel = (tool: PanelTool) =>
+        tool === 'insert' ? <InsertPanel onClose={() => setActiveTool('select')} /> :
+        tool === 'layers' ? <LayersPanel /> :
+        tool === 'assets' ? <AssetsPanel /> :
+        tool === 'templates' ? <TemplatesPanel /> :
+        <VariationsPanel />;
 
     return (
         <div className="flex flex-col h-screen overflow-hidden bg-ui-950">
@@ -319,14 +374,12 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                 <Toolbar activeTool={activeTool} onToolChange={setActiveTool} />
                 <div className="flex-1 flex flex-col min-w-0 bg-ui-800">
                     <div className="flex-1 flex min-h-0 relative">
-                        {sidePanel && (isLg ? sidePanel : (
-                            <>
-                                <div className="absolute inset-0 z-40 bg-black/40 backdrop-blur-[1px]" onClick={() => setActiveTool('select')} />
-                                <div className="absolute left-0 top-0 bottom-0 z-50 flex max-w-[88vw] shadow-[8px_0_30px_rgba(0,0,0,0.5)]">
-                                    {sidePanel}
-                                </div>
-                            </>
-                        ))}
+                        <SidePanelSlot
+                            panelKey={panelTool}
+                            docked={isLg}
+                            onDismiss={() => setActiveTool('select')}
+                            render={renderSidePanel}
+                        />
                         <DesignCanvas />
                     </div>
                     <Timeline />
@@ -335,11 +388,14 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                     <PropertiesPanel />
                 ) : (
                     <>
-                        {propsOpen && (
-                            <div className="absolute inset-0 z-[55] bg-black/40 backdrop-blur-[1px]" onClick={() => setPropsOpen(false)} />
-                        )}
                         <div
-                            className={`absolute top-0 right-0 bottom-0 z-[56] flex max-w-[92vw] transition-transform duration-200 ease-out shadow-[-8px_0_30px_rgba(0,0,0,0.5)] ${propsOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none'}`}
+                            className={`absolute inset-0 z-[55] bg-black/40 backdrop-blur-[1px] transition-opacity motion-reduce:transition-none ${propsOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+                            style={{ transitionDuration: `${PANEL_SLIDE_MS}ms` }}
+                            onClick={() => setPropsOpen(false)}
+                        />
+                        <div
+                            className={`absolute top-0 right-0 bottom-0 z-[56] flex max-w-[92vw] transition-transform motion-reduce:transition-none shadow-[-8px_0_30px_rgba(0,0,0,0.5)] ${propsOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none'}`}
+                            style={{ transitionDuration: `${PANEL_SLIDE_MS}ms`, transitionTimingFunction: PANEL_SLIDE_EASE }}
                             aria-hidden={!propsOpen}
                         >
                             <PropertiesPanel />
@@ -416,10 +472,11 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
 
             {/* Animation Studio Modal Dialogue */}
             <AnimationDialog
-                key={animationStudioTab}
+                key={`${animationStudioTab}-${studioPin.opening}`}
                 isOpen={isAnimationStudioOpen}
                 onClose={() => setIsAnimationStudioOpen(false)}
                 initialTab={animationStudioTab}
+                pinTime={studioPin.time}
             />
 
             {/* Projects Library Modal */}

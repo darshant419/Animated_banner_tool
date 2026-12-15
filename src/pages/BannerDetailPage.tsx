@@ -29,7 +29,7 @@ import { saveBannerTemplate } from '../services/templateService';
 import { uploadProjectThumbnail } from '../services/storageService';
 import { subscribeToAssets, type FirebaseAsset } from '../services/assetService';
 import { buildBannerPackage, buildPreviewHtml, zipBannerPackage } from '../utils/bannerPackage';
-import { buildClickTagPlan, collectLinkSources, isSafeLinkUrl, linkKey, normalizeLinkUrl } from '../utils/bannerExport';
+import { buildClickTagPlan, collectLinkSources, isSafeLinkUrl, linkKey, normalizeLinkUrl, type LinkSlot } from '../utils/bannerExport';
 import { navigate } from '../router/hashRouter';
 import { UNASSIGNED, UNASSIGNED_KEY, bannerTypeLabel, brandLabel } from '../services/projectFolders';
 import { formatDateTime } from '../utils/format';
@@ -240,7 +240,9 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
             boardLabel: string;
             elementId: string;
             elementName: string;
-            slot: 'box' | 'isiHeader' | 'isiLogo';
+            slot: LinkSlot;
+            /** Position of the link in the ISI copy (several links share the `isiText` slot). */
+            index?: number;
             url: string;
             target: '_blank' | '_self';
             name?: 'clickTag' | 'clickTag1' | 'clickTag2' | 'clickTag3' | 'clickTag4';
@@ -255,6 +257,7 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                 elementId: 'banner',
                 elementName: 'Whole banner',
                 slot: 'box' as const,
+                index: undefined as number | undefined,
                 url: bannerUrl,
                 target: (project.clickTagTarget === '_self' ? '_self' : '_blank') as '_blank' | '_self',
                 name: 'clickTag' as const,
@@ -280,13 +283,14 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                 const plan = buildClickTagPlan(sources);
                 return sources.map((source) => {
                     const owner = board.elements.find((el) => el.id === source.elementId);
-                    const assignment = plan.byElementSlot[linkKey(source.elementId, source.slot)];
+                    const assignment = plan.byElementSlot[linkKey(source.elementId, source.slot, source.index)];
                     return {
                         boardId: board.id,
                         boardLabel: board.label,
                         elementId: source.elementId,
                         elementName: owner?.name || owner?.type || source.elementId,
                         slot: source.slot,
+                        index: source.index,
                         url: source.url,
                         target: source.target,
                         name: assignment?.name,
@@ -569,14 +573,14 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                                 <ul className="mt-3 space-y-2">
                                     {bannerClickTags.map((clickTag) => (
                                         <li
-                                            key={`${clickTag.boardId}:${clickTag.elementId}:${clickTag.slot}`}
+                                            key={`${clickTag.boardId}:${linkKey(clickTag.elementId, clickTag.slot, clickTag.index)}`}
                                             className="px-3 py-2 bg-ui-800 border border-ui-700 rounded-lg text-[12px]"
                                         >
                                             <div className="flex items-center gap-1.5 min-w-0">
                                                 <Link2 size={11} className="text-emerald-400 shrink-0" />
                                                 <span className="text-gray-200 truncate">{clickTag.elementName}</span>
                                                 <span className="ml-auto text-[9px] uppercase tracking-wide text-gray-500 shrink-0">
-                                                    {clickTag.elementId === 'banner' ? 'banner' : clickTag.slot === 'box' ? 'element' : clickTag.slot === 'isiHeader' ? 'ISI header' : 'ISI logo'}
+                                                    {clickTag.elementId === 'banner' ? 'banner' : clickTag.slot === 'box' ? 'element' : clickTag.slot === 'isiLogo' ? 'ISI logo' : 'ISI link'}
                                                     {project.artboards.length > 0 && clickTag.elementId !== 'banner' ? ` · ${clickTag.boardLabel}` : ''}
                                                 </span>
                                             </div>

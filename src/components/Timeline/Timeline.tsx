@@ -4,7 +4,7 @@ import {
   Image as ImageIcon, ScrollText, Shapes, Code2, Repeat, Trash2,
   Sparkles, Plus, Minus, SkipBack, Magnet, Maximize2, Sliders,
   LogIn, LogOut, Timer, Video, Type, PanelTop, ChevronDown, ChevronRight, Slash,
-  Group as GroupIcon, Ungroup as UngroupIcon,
+  Group as GroupIcon, Ungroup as UngroupIcon, ClipboardCopy, ClipboardPaste,
 } from 'lucide-react';
 import { useMediaQuery, BREAKPOINTS } from '../../hooks/useMediaQuery';
 import { useDesignStore, getSelectedIds, planAutoKeyMotion, type DesignElement } from '../../store/designStore';
@@ -12,6 +12,7 @@ import {
   buildFrontFirstRows,
   moveFrontFirstRow,
   rowSpan,
+  getShiftableStart,
   shiftElementTiming,
   type LayerRow,
 } from '../../utils/layerGroups';
@@ -127,6 +128,9 @@ export const Timeline: React.FC = () => {
     ungroup,
     renameGroup,
     previewPaused,
+    copyElements,
+    pasteElements,
+    clipboardLayers,
   } = useDesignStore();
 
   // ── Layer groups ──
@@ -216,6 +220,7 @@ export const Timeline: React.FC = () => {
   const lastTimeRef = useRef<number>(0);
   const needleRef = useRef<HTMLDivElement>(null);
   const rulerNeedleRef = useRef<HTMLDivElement>(null);
+  const rulerHoverRef = useRef<HTMLDivElement>(null);
   const timecodeRef = useRef<HTMLSpanElement>(null);
   const playheadRef = useRef(playheadTime);
   const scrubRafRef = useRef<number>(0);
@@ -287,6 +292,12 @@ export const Timeline: React.FC = () => {
     if (!isPlaying) return;
     let raf: number;
     lastTimeRef.current = performance.now();
+    // Play runs from the playhead; parked at the very end it starts over.
+    if (playheadRef.current >= totalDuration - 0.001) {
+      playheadRef.current = 0;
+      updateNeedleDOM(0);
+      seekAllMasters(0);
+    }
 
     const tick = (now: number) => {
       if (!previewPaused) {
@@ -350,6 +361,18 @@ export const Timeline: React.FC = () => {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     setIsPlaying(false);
     scrubTo(timeFromEvent(e.clientX, false), true, scrubRef.current.from);
+  };
+
+  /** Ghost line + time on the ruler under the pointer (DOM only, no re-render). */
+  const showRulerHover = (clientX: number | null) => {
+    const ghost = rulerHoverRef.current;
+    if (!ghost) return;
+    if (clientX === null) { ghost.style.display = 'none'; return; }
+    const t = timeFromEvent(clientX, false);
+    ghost.style.display = 'block';
+    ghost.style.left = `${t * pps}px`;
+    const label = ghost.firstElementChild as HTMLElement | null;
+    if (label) label.textContent = `${t.toFixed(2)}s`;
   };
 
   const scrubMove = (e: React.PointerEvent) => {
@@ -646,6 +669,41 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
   };
   const endGroupShift = () => { groupShiftRef.current = null; };
 
+  // A layer with no entrance: dragging its bar sets when it appears
+  // (`showAt`) and carries its keyframes / loop / effects along.
+  const layerShiftRef = useRef<{ base: DesignElement; startX: number; minStart: number; lastDt: number } | null>(null);
+  const startLayerShift = (el: DesignElement) => (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault(); e.stopPropagation();
+    selectElement(el.id);
+    const shown = el.showAt ?? 0;
+    const shiftable = getShiftableStart(el);
+    layerShiftRef.current = { base: el, startX: e.clientX, minStart: Math.min(shown, shiftable ?? shown), lastDt: 0 };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const moveLayerShift = (e: React.PointerEvent) => {
+    const d = layerShiftRef.current;
+    if (!d) return;
+    const step = snapToGrid ? (pps >= 120 ? 0.05 : 0.1) : 0.01;
+    const dt = Math.max(-d.minStart, Math.round((e.clientX - d.startX) / pps / step) * step);
+    if (Math.abs(dt - d.lastDt) < 0.001) return;
+    d.lastDt = dt;
+    setIsPlaying(false);
+    const showAt = Math.max(0, Math.round(((d.base.showAt ?? 0) + dt) * 100) / 100);
+    updateElement(d.base.id, { ...shiftElementTiming(d.base, dt), showAt: showAt > 0 ? showAt : undefined });
+  };
+  const endLayerShift = () => { layerShiftRef.current = null; };
+
+  /** Double-click a row: open the Studio with new animations pinned to that second (Alt: add a keyframe). */
+  const handleRowDoubleClick = (el: DesignElement, offset = 0) => (e: React.MouseEvent) => {
+    if (e.detail !== 2) return;
+    if (e.altKey) { handleAddKeyframe(el, offset)(e); return; }
+    const t = timeFromEvent(e.clientX);
+    scrubTo(t);
+    selectElement(el.id);
+    window.dispatchEvent(new CustomEvent('open-animation-studio', { detail: { tab: 'in', time: t } }));
+  };
+
   const handleFitZoom = () => {
     if (!scrollContainerRef.current) return;
     const containerWidth = scrollContainerRef.current.clientWidth - 40;
@@ -700,13 +758,14 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
     const blockTop = half === 'bottom' ? PILL_H / 2 : 0;
     const blockHeight = half ? PILL_H / 2 : PILL_H;
     const common = {
-      title: `${seg.label} · ${seg.start.toFixed(2)}s → ${seg.end.toFixed(2)}s\nDrag to re-time · Double-click for Animation Studio`,
+      title: `${seg.label} · ${seg.start.toFixed(2)}s → ${seg.end.toFixed(2)}s\nDrag to re-time · Double-click to change it in the Animation Studio`,
       onPointerDown: seg.id === 'hide' ? undefined : startDragSegment(el, seg, 'move'),
       onDoubleClick: (e: React.MouseEvent) => {
         e.stopPropagation();
         selectElement(el.id);
         const tab = seg.kind === 'enter' ? 'in' : seg.kind === 'exit' ? 'out' : seg.kind === 'text' ? 'text' : 'loop';
-        window.dispatchEvent(new CustomEvent('open-animation-studio', { detail: { tab } }));
+        // Pinned to this animation's own start, so swapping the preset keeps its timing.
+        window.dispatchEvent(new CustomEvent('open-animation-studio', { detail: { tab, time: seg.start } }));
       },
     };
 
@@ -894,6 +953,31 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
 
         <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
           <button
+            data-copy-layers
+            onClick={() => copyElements(selection)}
+            disabled={selection.length === 0}
+            className="p-1.5 rounded-md transition disabled:opacity-30"
+            style={iconBtn()}
+            title="Copy layers with their animations (Ctrl+C) — paste into any size or banner"
+            aria-label="Copy layers"
+          >
+            <ClipboardCopy size={13} />
+          </button>
+          <button
+            data-paste-layers
+            onClick={() => pasteElements()}
+            disabled={clipboardLayers === 0}
+            className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] transition disabled:opacity-30"
+            style={iconBtn()}
+            title={clipboardLayers > 0
+              ? `Paste ${clipboardLayers} copied layer${clipboardLayers > 1 ? 's' : ''} with their animations (Ctrl+V)`
+              : 'Copy layers first (Ctrl+C), then paste them here or in another banner'}
+            aria-label="Paste layers"
+          >
+            <ClipboardPaste size={12} />{isLgW && ' Paste'}
+          </button>
+          <div style={{ width: 1, height: 16, background: 'rgb(var(--ui-650))' }} />
+          <button
             onClick={groupSelection}
             disabled={selection.length === 0}
             className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] transition disabled:opacity-30"
@@ -919,7 +1003,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
             disabled={!selectedId}
             className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] transition disabled:opacity-30"
             style={iconBtn()}
-            title="Add keyframe at playhead (double-click a row also adds one)"
+            title="Add keyframe at playhead (Alt + double-click a row also adds one)"
           >
             <Plus size={12} />{isLgW && ' Keyframe'}
           </button>
@@ -1196,10 +1280,13 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
             >
               {/* ── Ruler ── */}
               <div
-                className="sticky top-0 z-30 cursor-pointer touch-none"
+                data-timeline-ruler
+                className="sticky top-0 z-30 cursor-ew-resize touch-none"
                 style={{ height: RULER_H, background: PANEL_BG, borderBottom: `1px solid ${LINE}` }}
-                onPointerDown={startScrub}
-                onPointerMove={scrubMove}
+                title="Click or drag to move the playhead — Play starts from here"
+                onPointerDown={(e) => { showRulerHover(null); startScrub(e); }}
+                onPointerMove={(e) => { if (scrubRef.current.active) scrubMove(e); else showRulerHover(e.clientX); }}
+                onPointerLeave={() => showRulerHover(null)}
                 onPointerUp={endScrub}
                 onPointerCancel={endScrub}
               >
@@ -1247,6 +1334,42 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                 {/* Past the banner end: greyed */}
                 <div className="absolute top-0 bottom-0 pointer-events-none" style={{ left: endX, right: 0, background: 'rgba(0,0,0,0.25)' }} />
 
+                {/* Hover: where a click puts the playhead */}
+                <div
+                  ref={rulerHoverRef}
+                  data-ruler-hover
+                  className="absolute top-0 bottom-0 pointer-events-none"
+                  style={{ display: 'none', width: 1, background: 'rgb(var(--ui-300) / 0.6)' }}
+                >
+                  <span
+                    className="absolute font-mono select-none rounded px-1"
+                    style={{ top: 2, left: 5, fontSize: 9, lineHeight: '13px', color: 'rgb(var(--ui-850))', background: 'rgb(var(--ui-200))' }}
+                  />
+                </div>
+
+                {/* Playhead handle — lives in the sticky ruler so it stays
+                    grabbable however far the layer rows are scrolled. */}
+                <div
+                  ref={rulerNeedleRef}
+                  data-playhead-handle
+                  className="absolute top-0 bottom-0 pointer-events-none z-20"
+                  style={{ left: displayTime * pps, width: 0 }}
+                >
+                  <div
+                    className="absolute"
+                    style={{
+                      top: 3,
+                      left: -6,
+                      width: 12,
+                      height: 16,
+                      background: 'rgb(var(--ui-50))',
+                      clipPath: 'polygon(0 0, 100% 0, 100% 66%, 50% 100%, 0 66%)',
+                      borderRadius: 3,
+                      filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.4))',
+                    }}
+                  />
+                </div>
+
                 {/* Draggable banner end marker */}
                 <div
                   className="absolute top-0 bottom-0 cursor-ew-resize z-10"
@@ -1271,12 +1394,22 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                   const isDragSource = !!rowDragOver && i >= rowDragOver.fromIndex && i < rowDragOver.fromIndex + rowDragOver.span;
 
                   if (row.kind === 'group') {
-                    // One bar over all members' lifetimes; drag it to shift them together.
-                    const memberModels = row.memberIds.map((id) => models.get(id)).filter((x): x is NonNullable<typeof x> => Boolean(x));
-                    const start = memberModels.length ? Math.min(...memberModels.map((x) => x.lifeStart)) : 0;
-                    const end = memberModels.length ? Math.max(...memberModels.map((x) => x.lifeEnd)) : 0;
-                    const groupSelected = row.memberIds.every((id) => selectedSet.has(id));
+                    // One bar over the members' animated lifetimes; drag it to
+                    // shift them together. Layers with no animation are on
+                    // screen the whole banner: they don't move, so they neither
+                    // stretch the bar back to 0s nor stop it being dragged back.
                     const members = membersOf(row);
+                    const shiftStarts = members.map(getShiftableStart);
+                    const timed = members.filter((_, k) => shiftStarts[k] !== null);
+                    const memberModels = row.memberIds.map((id) => models.get(id)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+                    const barModels = timed.length
+                      ? timed.map((el) => models.get(el.id)).filter((x): x is NonNullable<typeof x> => Boolean(x))
+                      : memberModels;
+                    const start = barModels.length ? Math.min(...barModels.map((x) => x.lifeStart)) : 0;
+                    const end = barModels.length ? Math.max(...barModels.map((x) => x.lifeEnd)) : 0;
+                    const minShift = timed.length ? Math.min(...shiftStarts.filter((v): v is number => v !== null)) : 0;
+                    const stillCount = members.length - timed.length;
+                    const groupSelected = row.memberIds.every((id) => selectedSet.has(id));
                     return (
                       <div
                         key={`group-${row.groupId}`}
@@ -1296,20 +1429,20 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                       >
                         <div
                           data-group-bar={row.groupId}
-                          className="absolute cursor-grab active:cursor-grabbing flex items-center gap-1 px-2 overflow-hidden"
+                          className={`absolute flex items-center justify-center gap-1 px-2 overflow-hidden touch-none ${timed.length ? 'cursor-grab active:cursor-grabbing' : ''}`}
                           style={{
-                            top: (ROW_H - 14) / 2,
+                            top: (ROW_H - PILL_H) / 2,
                             left: start * pps,
                             width: Math.max(8, (end - start) * pps),
-                            height: 14,
-                            borderRadius: 4,
-                            background: alpha(GROUP_COLOR, groupSelected ? 0.32 : 0.2),
-                            boxShadow: groupSelected ? `inset 0 0 0 1.5px ${alpha(GROUP_COLOR, 0.85)}` : `inset 0 0 0 1px ${alpha(GROUP_COLOR, 0.3)}`,
-                            color: 'rgb(var(--ui-75))',
+                            height: PILL_H,
+                            borderRadius: 6,
+                            background: alpha(GROUP_COLOR, groupSelected ? 0.4 : 0.26),
+                            boxShadow: groupSelected ? `inset 0 0 0 1.5px ${alpha(GROUP_COLOR, 0.9)}` : `inset 0 0 0 1px ${alpha(GROUP_COLOR, 0.35)}`,
+                            color: 'rgb(var(--ui-100))',
                           }}
                           title={`${row.name} · ${start.toFixed(2)}s → ${end.toFixed(2)}s
-Drag to move every layer in this group in time · Double-click to animate the group`}
-                          onPointerDown={startGroupShift(row, start)}
+${timed.length ? 'Drag to move every animated layer in this group in time' : 'No layer in this group is animated yet, so there is nothing to move'}${stillCount && timed.length ? ` (${stillCount} still layer${stillCount > 1 ? 's stay' : ' stays'} on screen throughout)` : ''} · Double-click to animate the group`}
+                          onPointerDown={timed.length ? startGroupShift(row, minShift) : undefined}
                           onDoubleClick={(e) => {
                             e.stopPropagation();
                             setSelection(row.memberIds);
@@ -1319,8 +1452,9 @@ Drag to move every layer in this group in time · Double-click to animate the gr
                           onPointerUp={endGroupShift}
                           onPointerCancel={endGroupShift}
                         >
-                          {(end - start) * pps > 70 && (
-                            <span className="text-[9px] font-semibold truncate pointer-events-none">{row.name}</span>
+                          {(end - start) * pps > 34 && <GroupIcon size={11} className="shrink-0 pointer-events-none opacity-80" />}
+                          {(end - start) * pps > 80 && (
+                            <span className="text-[10px] font-medium truncate pointer-events-none">{row.name}</span>
                           )}
                         </div>
                         {/* Collapsed: a tick per member entrance so the timing stays readable. */}
@@ -1328,7 +1462,7 @@ Drag to move every layer in this group in time · Double-click to animate the gr
                           <div
                             key={k}
                             className="absolute pointer-events-none"
-                            style={{ top: (ROW_H - 14) / 2 + 14, left: x.enter.start * pps, width: Math.max(3, (x.enter.end - x.enter.start) * pps), height: 2, borderRadius: 1, background: x.color }}
+                            style={{ top: (ROW_H + PILL_H) / 2 - 2, left: x.enter.start * pps, width: Math.max(3, (x.enter.end - x.enter.start) * pps), height: 2, borderRadius: 1, background: x.color }}
                           />
                         ))}
                       </div>
@@ -1360,7 +1494,7 @@ Drag to move every layer in this group in time · Double-click to animate the gr
                         opacity: el.visible === false ? 0.45 : 1,
                       }}
                       onClick={(e) => selectRow(row, e.shiftKey || e.ctrlKey || e.metaKey)}
-                      onDoubleClick={handleAddKeyframe(el, m.keyframeOffset)}
+                      onDoubleClick={handleRowDoubleClick(el, m.keyframeOffset)}
                       onPointerDown={startRowDrag(row, i, 'right')}
                       onPointerMove={moveRowDrag}
                       onPointerUp={endRowDrag}
@@ -1372,7 +1506,8 @@ Drag to move every layer in this group in time · Double-click to animate the gr
                         style={{ top: (ROW_H - PILL_H) / 2, left: 0, right: 0, height: PILL_H }}
                       >
                         <div
-                          className={`absolute ${m.enter ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                          data-life-bar={el.id}
+                          className="absolute cursor-grab active:cursor-grabbing touch-none"
                           style={{
                             left: lifeLeft,
                             width: lifeWidth,
@@ -1381,8 +1516,13 @@ Drag to move every layer in this group in time · Double-click to animate the gr
                             background: alpha(m.color, isSelected ? 0.3 : 0.2),
                             boxShadow: isSelected ? `inset 0 0 0 1.5px ${alpha(m.color, 0.9)}` : `inset 0 0 0 1px ${alpha(m.color, 0.25)}`,
                           }}
-                          title={m.enter ? 'Drag to move this layer in time' : undefined}
-                          onPointerDown={m.enter ? startDragSegment(el, m.enter, 'move') : undefined}
+                          title={m.enter
+                            ? 'Drag to move this layer in time'
+                            : `On screen from ${m.lifeStart.toFixed(2)}s — drag to show it from another time`}
+                          onPointerDown={m.enter ? startDragSegment(el, m.enter, 'move') : startLayerShift(el)}
+                          onPointerMove={m.enter ? undefined : moveLayerShift}
+                          onPointerUp={m.enter ? undefined : endLayerShift}
+                          onPointerCancel={m.enter ? undefined : endLayerShift}
                         />
 
                         {m.middles.map((seg) => renderSegment(el, seg, m.color))}
@@ -1452,25 +1592,7 @@ Drag to move every layer in this group in time · Double-click to animate the gr
                   onPointerUp={endScrub}
                   onPointerCancel={endScrub}
                 />
-                <div
-                  className="absolute cursor-ew-resize pointer-events-auto"
-                  style={{
-                    top: 2,
-                    left: '50%',
-                    transform: 'translateX(-50%)',
-                    width: 11,
-                    height: 14,
-                    background: 'rgb(var(--ui-50))',
-                    clipPath: 'polygon(0 0, 100% 0, 100% 65%, 50% 100%, 0 65%)',
-                    borderRadius: 2,
-                  }}
-                  onPointerDown={startScrub}
-                  onPointerMove={scrubMove}
-                  onPointerUp={endScrub}
-                  onPointerCancel={endScrub}
-                />
               </div>
-              <div ref={rulerNeedleRef} className="hidden" />
 
               {/* Scrub zone below the rows */}
               <div

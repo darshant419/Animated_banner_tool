@@ -3,6 +3,7 @@ import { useDesignStore, CLICK_TAG_NAMES, type CanvasKeyframeUpdates, type Desig
 import { ISI_LIBRARY, findIsiLibraryEntry, getIsiLibraryEntry } from '../../templates/isiLibrary';
 import { createDockedPiStrip, isiContentPatch } from '../../templates/isiContent';
 import { EASINGS, canSpin, getElementPoseAt } from '../../utils/keyframes';
+import { getIsiScrollPlan, isiPlaysPatch } from '../../utils/isiScrollPlan';
 import { getAnimationGroupsForTab, animationLabel, isAnimistaLoop } from '../../utils/animations';
 import {
     buildClickTagPlanForElements,
@@ -21,7 +22,7 @@ import {
     ArrowUp, ArrowDown, ChevronsUp, ChevronsDown, Copy, Trash2,
     AlignLeft, AlignCenter, AlignRight,
     Bold, Italic, Underline, Link as LinkIcon, Sparkles, Upload, ExternalLink, RotateCcw, RotateCw,
-    Lock, LockOpen, Proportions, Crop, X, Maximize2, Minimize2,
+    Lock, LockOpen, Proportions, Crop, X, Maximize2, Minimize2, ClipboardCopy,
     Type, Image as ImageIcon, Square, Circle, Minus, Shapes, ScrollText, SeparatorHorizontal, Video, Code2, LayoutTemplate,
 } from 'lucide-react';
 import { uploadAndSaveAsset } from '../../services/assetService';
@@ -33,6 +34,7 @@ import { DEFAULT_TEXT_SHADOW, TEXT_SHADOW_PRESETS, getOriginalRatioHeight, isAsp
 import { ShadowControls } from './ShadowControls';
 import { SpinControls } from './SpinControls';
 import { applyCrop, isCropped } from '../../utils/imageCrop';
+import { changePivotKeepingBox, cornerToPivot, getBoxCorner, resizeKeepingCorner } from '../../utils/boxPosition';
 import { openImageCrop } from '../ImageCrop/openImageCrop';
 import { AlignControls, MultiSelectionPanel } from './AlignControls';
 import { LoopCountControl } from '../Animation/LoopCountControl';
@@ -207,6 +209,7 @@ export const PropertiesPanel: React.FC = () => {
         removeKeyframe,
         reorderElement,
         duplicateElement,
+        copyElements,
         removeElement,
         canvasWidth,
         canvasHeight,
@@ -527,9 +530,13 @@ export const PropertiesPanel: React.FC = () => {
     const isText = el.type === 'text';
     const isImage = el.type === 'image';
     const isIsi = el.type === 'isiScroll';
+    // ISI auto-scroll: number of passes (0 = forever) and where it rests after the last.
+    const isiPlan = getIsiScrollPlan(el);
     const isPi = el.type === 'piStrip';
     const hasLink = Boolean(el.linkUrl) || (isIsi && (Boolean(el.isiLogoLink) || isiAnchors.length > 0));
     const hasMotion = hasEntrance || hasExit || isLoopMain || Boolean(el.anim?.keyframes?.length) || Boolean(el.textAnimation) || Boolean(el.spin);
+    // Figma-style X / Y: the box's top-left corner (at the playhead pose while auto-key is on).
+    const boxCorner = getBoxCorner(el, autoPose ?? undefined);
 
     /* ----------------------------------------------------- design tab */
     const designTab = (
@@ -546,16 +553,29 @@ export const PropertiesPanel: React.FC = () => {
             </Section>
 
             <Section id="layout" title="Layout">
+                {/* X / Y are the box's top-left corner, as in Figma; the store keeps the pivot. */}
                 <Grid>
                     <NumberField
                         prefix="X"
-                        value={Math.round(autoPose ? autoPose.x : el.x)}
-                        onChange={(v) => v !== undefined && (autoPose ? recordPose({ x: v }) : handleChange('x', v))}
+                        title="Left edge, measured from the artboard's left (same as Figma's X)"
+                        value={boxCorner.x}
+                        onChange={(v) => {
+                            if (v === undefined) return;
+                            const x = cornerToPivot(el, 'x', v, autoPose?.rotation);
+                            if (autoPose) recordPose({ x });
+                            else handleChange('x', x);
+                        }}
                     />
                     <NumberField
                         prefix="Y"
-                        value={Math.round(autoPose ? autoPose.y : el.y)}
-                        onChange={(v) => v !== undefined && (autoPose ? recordPose({ y: v }) : handleChange('y', v))}
+                        title="Top edge, measured from the artboard's top (same as Figma's Y)"
+                        value={boxCorner.y}
+                        onChange={(v) => {
+                            if (v === undefined) return;
+                            const y = cornerToPivot(el, 'y', v, autoPose?.rotation);
+                            if (autoPose) recordPose({ y });
+                            else handleChange('y', y);
+                        }}
                     />
                 </Grid>
                 {autoPose && (
@@ -566,8 +586,8 @@ export const PropertiesPanel: React.FC = () => {
                         prefix="W"
                         aria-label="Width"
                         min={1}
-                        value={Math.round(el.width || 0)}
-                        onChange={(v) => v !== undefined && update(resizeElementBox(el, 'width', v))}
+                        value={Math.round((el.width || 0) * 100) / 100}
+                        onChange={(v) => v !== undefined && update(resizeKeepingCorner(el, resizeElementBox(el, 'width', v)))}
                     />
                     {isImage && (() => {
                         const locked = isAspectRatioLocked(el);
@@ -592,8 +612,8 @@ export const PropertiesPanel: React.FC = () => {
                         prefix="H"
                         aria-label="Height"
                         min={1}
-                        value={Math.round(el.height || 0)}
-                        onChange={(v) => v !== undefined && update(resizeElementBox(el, 'height', v))}
+                        value={Math.round((el.height || 0) * 100) / 100}
+                        onChange={(v) => v !== undefined && update(resizeKeepingCorner(el, resizeElementBox(el, 'height', v)))}
                     />
                 </div>
                 <div className="grid grid-cols-[1fr_auto] gap-3 items-end">
@@ -613,7 +633,7 @@ export const PropertiesPanel: React.FC = () => {
                                     <button
                                         key={pos.id}
                                         type="button"
-                                        onClick={() => handleChange('transformOrigin', pos.id)}
+                                        onClick={() => update(changePivotKeepingBox(el, pos.id))}
                                         title={`Pivot: ${pos.desc}`}
                                         aria-label={`Pivot ${pos.desc}`}
                                         aria-pressed={active}
@@ -676,7 +696,7 @@ export const PropertiesPanel: React.FC = () => {
                             <Button
                                 className="w-full"
                                 icon={<Proportions size={13} />}
-                                onClick={() => update({ height: originalHeight })}
+                                onClick={() => update(resizeKeepingCorner(el, { height: originalHeight }))}
                                 title="Keep the width and fix the height so the image is no longer stretched"
                             >
                                 Restore original proportions
@@ -916,15 +936,46 @@ export const PropertiesPanel: React.FC = () => {
                             />
                             <NumberField
                                 label="Hold"
-                                title="Seconds the ISI tray holds at the bottom before it resets to the top"
+                                title={isiPlan.plays === 1 && isiPlan.ending === 'stay'
+                                    ? 'Not used: the ISI scrolls once and stays at the end'
+                                    : 'Seconds the ISI tray holds at the bottom before it goes back to the top'}
                                 min={0}
                                 step={0.5}
                                 suffix="s"
+                                disabled={isiPlan.plays === 1 && isiPlan.ending === 'stay'}
                                 value={el.isiHoldDuration ?? 3}
                                 onChange={(v) => handleChange('isiHoldDuration', Math.max(0, v ?? 0))}
                             />
                         </Grid>
-                        <Hint>Runs on the tray’s own clock, then resets to the top. Hovering pauses it, in preview and in the export.</Hint>
+                        <Field label="Scroll passes">
+                            <div data-isi-plays>
+                                <LoopCountControl
+                                    value={isiPlan.plays || undefined}
+                                    onChange={(n) => update(isiPlaysPatch(el, n))}
+                                    accent="#ef4444"
+                                    describe={(n) => n === 0
+                                        ? 'Scrolls, holds, goes back to the top and scrolls again, forever'
+                                        : `Scrolls ${n} time${n === 1 ? '' : 's'}, then stops`}
+                                />
+                            </div>
+                        </Field>
+                        {isiPlan.plays > 0 && (
+                            <Field label="After the last pass">
+                                <Segmented<'top' | 'stay'>
+                                    ariaLabel="After the last ISI pass"
+                                    value={isiPlan.ending}
+                                    onChange={(v) => handleChange('isiScrollEnd', v)}
+                                    options={[
+                                        { value: 'top', label: 'Back to top', data: { 'isi-end': 'top' } },
+                                        { value: 'stay', label: 'Stay at end', data: { 'isi-end': 'stay' } },
+                                    ]}
+                                />
+                            </Field>
+                        )}
+                        <Hint>
+                            {isiPlan.plays > 0 && 'Press Play to watch it again. '}
+                            Runs on the tray’s own clock; hovering pauses it, in preview and in the export.
+                        </Hint>
                     </Section>
 
                     <Section id="isi-type" title="ISI typography">
@@ -1112,8 +1163,19 @@ export const PropertiesPanel: React.FC = () => {
                             </SelectField>
                         </Grid>
                         <Grid>
-                            <NumberField prefix="X" allowEmpty value={selectedKf.x} onChange={(v) => updateKeyframe(el.id, selectedKf.id, { x: v })} />
-                            <NumberField prefix="Y" allowEmpty value={selectedKf.y} onChange={(v) => updateKeyframe(el.id, selectedKf.id, { y: v })} />
+                            {/* Top-left corner, like the Layout X / Y; keyframes store the pivot. */}
+                            <NumberField
+                                prefix="X"
+                                allowEmpty
+                                value={selectedKf.x === undefined ? undefined : getBoxCorner(el, { x: selectedKf.x, y: selectedKf.y ?? el.y, rotation: selectedKf.rotation }).x}
+                                onChange={(v) => updateKeyframe(el.id, selectedKf.id, { x: v === undefined ? undefined : cornerToPivot(el, 'x', v, selectedKf.rotation) })}
+                            />
+                            <NumberField
+                                prefix="Y"
+                                allowEmpty
+                                value={selectedKf.y === undefined ? undefined : getBoxCorner(el, { x: selectedKf.x ?? el.x, y: selectedKf.y, rotation: selectedKf.rotation }).y}
+                                onChange={(v) => updateKeyframe(el.id, selectedKf.id, { y: v === undefined ? undefined : cornerToPivot(el, 'y', v, selectedKf.rotation) })}
+                            />
                         </Grid>
                         <Grid cols={3}>
                             <NumberField label="Rotation" suffix="°" value={selectedKf.rotation ?? 0} onChange={(v) => updateKeyframe(el.id, selectedKf.id, { rotation: v ?? 0 })} />
@@ -1398,6 +1460,7 @@ export const PropertiesPanel: React.FC = () => {
                             {info.label} · {Math.round(el.width || 0)} × {Math.round(el.height || 0)}
                         </p>
                     </div>
+                    <IconButton onClick={() => copyElements([el.id])} title="Copy layer with its animations (Ctrl + C) — paste into any size or banner (Ctrl + V)"><ClipboardCopy size={15} /></IconButton>
                     <IconButton onClick={() => duplicateElement(el.id)} title="Duplicate (Ctrl + D)"><Copy size={15} /></IconButton>
                     <IconButton onClick={() => removeElement(el.id)} title="Delete (Del)"><Trash2 size={15} /></IconButton>
                 </div>

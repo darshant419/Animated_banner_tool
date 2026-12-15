@@ -302,7 +302,8 @@ const buildTimedBlocks = (el: DesignElement, totalDuration?: number): AnimationK
                     offset += b.duration;
                 }
             }
-            const easeOverride = b.ease;
+            // Sampled presets (Ken Burns) shaped their curve with b.ease already.
+            const easeOverride = ANIMISTA_ANIMATIONS[b.preset]?.sampled ? undefined : b.ease;
             if (easeOverride) frames = frames.map((f) => ({ ...f, easing: easeOverride }));
             return frames;
         })
@@ -319,7 +320,8 @@ const buildLoopMainKeyframes = (el: DesignElement, totalDuration?: number): Anim
     if (animation === 'none') return [];
     const delay = el.animationDelay ?? 0;
     const duration = el.animationDuration ?? 1;
-    const pattern = presetToKeyframes(el, animation, delay, duration, el.enterEasing || 'power1.inOut');
+    const def = ANIMISTA_ANIMATIONS[animation];
+    const pattern = presetToKeyframes(el, animation, delay, duration, el.enterEasing || def?.defaultEasing || 'power1.inOut');
     if (pattern.length === 0) return [];
     // The loop's absolute start position is computed by getElementKeyframes
     // (loopMainFrames are shifted by mainEnd there). We generate the pattern
@@ -336,7 +338,9 @@ const buildLoopMainKeyframes = (el: DesignElement, totalDuration?: number): Anim
         });
         offset += duration;
     }
-    const easeOverride = el.enterEasing;
+    // A sampled preset already shaped its curve with this easing; stamping it
+    // on every short step would restart the ease at each one.
+    const easeOverride = def?.sampled ? undefined : el.enterEasing;
     if (easeOverride) {
         frames.forEach((f) => {
             f.easing = easeOverride;
@@ -488,7 +492,9 @@ export const getElementKeyframes = (el: DesignElement, totalDuration?: number): 
         mainEnd = frames.length > 0 ? Math.max(...frames.map((f) => f.time)) : 0;
         exitFrom = elementAfterFrames(el, el.anim.keyframes);
     } else {
-        const enterPreset = el.enterAnimation || el.animation || 'none';
+        // A loop preset on `animation` is not an entrance: it plays from the
+        // loop below, and counting it here too would add one extra play.
+        const enterPreset = getEntrancePreset(el) || 'none';
         const enter = enterPreset !== 'none'
             ? presetToKeyframes(el, enterPreset, el.enterDelay ?? el.animationDelay ?? 0, undefined, el.enterEasing)
             : [];
@@ -535,7 +541,81 @@ export const getElementKeyframes = (el: DesignElement, totalDuration?: number): 
         out = appendEndHide(el, out, totalDuration);
     }
 
+    out = applyShowAt(el, out);
     return out.sort((a, b) => a.time - b.time);
+};
+
+/** Layers whose start is their entrance (it already hides them until then). */
+const hasEntrance = (el: DesignElement): boolean =>
+    !!(el.anim && el.anim.keyframes.length > 0 ? keyframeEntrance(el) : getEntrancePreset(el));
+
+/** When a layer without an entrance first appears (its `showAt`), or 0. */
+export const getShowAt = (el: DesignElement): number =>
+    !hasEntrance(el) && typeof el.showAt === 'number' && el.showAt > 0 ? el.showAt : 0;
+
+/**
+ * `showAt`: the layer is hidden until then and cuts in at that moment, in
+ * the pose its own animation has there. Expressed as frames, so the canvas
+ * and the exported banner play it the same way.
+ */
+const SHOW_AT_CUT = 0.001;
+const applyShowAt = (el: DesignElement, frames: AnimationKeyframe[]): AnimationKeyframe[] => {
+    const at = getShowAt(el);
+    if (at <= 0) return frames;
+    const base = getElementBaseState(el);
+    const pose = (t: number) => {
+        const p = samplePoseAt(frames, t, base);
+        return { x: p.x, y: p.y, rotation: p.rotation, scaleX: p.scaleX, scaleY: p.scaleY, blur: p.blur, opacity: p.opacity };
+    };
+    const hiddenBefore = frames.map((f) => (f.time < at ? { ...f, opacity: 0 } : f));
+    const gate: AnimationKeyframe[] = [
+        { ...pose(0), id: uid(), time: 0, opacity: 0, easing: 'none' },
+        { ...pose(at - SHOW_AT_CUT), id: uid(), time: Math.max(0, at - SHOW_AT_CUT), opacity: 0, easing: 'none' },
+        { ...pose(at), id: uid(), time: at, easing: 'none' },
+    ];
+    return [...hiddenBefore, ...gate];
+};
+
+export type PinTab = 'in' | 'loop' | 'out' | 'text';
+
+/**
+ * Where a layer's own motion ends before its loop and exit take over: the
+ * loop and the exit are both timed as a delay after this point.
+ */
+const motionEndBeforeLoop = (el: DesignElement): number => {
+    const core: DesignElement = {
+        ...el,
+        animationLoop: false,
+        animation: el.animationLoop === true || (el.animation && isAnimistaLoop(el.animation)) ? undefined : el.animation,
+        exitAnimation: undefined,
+        endBehavior: undefined,
+        animations: undefined,
+        showAt: undefined,
+    };
+    const frames = getElementKeyframes(core);
+    return frames.length > 0 ? Math.max(...frames.map((f) => f.time)) : 0;
+};
+
+/**
+ * The timing patch that makes an animation of `tab` start at `time` (the
+ * pinned playhead) — entrance / text effect directly, loop and exit as the
+ * delay after the layer's own motion. `start` is where it really starts: a
+ * loop or exit can't begin before the entrance has finished.
+ */
+export const pinAnimationStart = (
+    el: DesignElement,
+    tab: PinTab,
+    time: number,
+): { patch: Partial<DesignElement>; start: number } => {
+    const t = Math.max(0, Math.round(time * 100) / 100);
+    if (tab === 'in') {
+        const lone = !el.enterAnimation && !!el.animation && el.animationLoop !== true && !isAnimistaLoop(el.animation);
+        return { patch: lone ? { enterDelay: t, animationDelay: t } : { enterDelay: t }, start: t };
+    }
+    if (tab === 'text') return { patch: { textAnimationDelay: t }, start: t };
+    const end = Math.round(motionEndBeforeLoop(el) * 100) / 100;
+    const delay = Math.max(0, Math.round((t - end) * 100) / 100);
+    return { patch: tab === 'loop' ? { animationDelay: delay } : { exitDelay: delay }, start: end + delay };
 };
 
 /** Visual channels a keyframe can animate (what canvas edits and sampling care about). */

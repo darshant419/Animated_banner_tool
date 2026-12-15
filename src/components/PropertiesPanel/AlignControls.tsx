@@ -3,7 +3,7 @@ import {
     AlignStartVertical, AlignCenterVertical, AlignEndVertical,
     AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal,
     AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter,
-    Copy, Trash2, MousePointerClick, Group, Ungroup, Sparkles,
+    Copy, Trash2, MousePointerClick, Group, Ungroup, Sparkles, ClipboardCopy,
 } from 'lucide-react';
 import { useDesignStore } from '../../store/designStore';
 import type { AlignMode } from '../Canvas/DesignCanvas';
@@ -80,6 +80,7 @@ export const MultiSelectionPanel: React.FC = () => {
     const selectedIds = useDesignStore((s) => s.selectedIds);
     const elements = useDesignStore((s) => s.elements);
     const duplicateElements = useDesignStore((s) => s.duplicateElements);
+    const copyElements = useDesignStore((s) => s.copyElements);
     const removeElements = useDesignStore((s) => s.removeElements);
     const setSelection = useDesignStore((s) => s.setSelection);
     const groupElements = useDesignStore((s) => s.groupElements);
@@ -136,6 +137,9 @@ export const MultiSelectionPanel: React.FC = () => {
                     )}
                     <Button icon={<Copy size={13} />} onClick={() => duplicateElements(selectedIds)} title="Duplicate (Ctrl + D)">
                         Duplicate
+                    </Button>
+                    <Button icon={<ClipboardCopy size={13} />} onClick={() => copyElements(selectedIds)} title="Copy the layers with their animations (Ctrl + C) — paste into any size or banner (Ctrl + V)">
+                        Copy
                     </Button>
                     <Button variant="danger" icon={<Trash2 size={13} />} onClick={() => removeElements(selectedIds)} title="Delete (Del)">
                         Delete

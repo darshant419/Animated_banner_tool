@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { bakeEntrance, getElementBaseState, getEntrancePreset, getKeyframeOffset, samplePoseAt } from '../utils/keyframes';
 import { getLivePlayhead } from '../utils/livePlayhead';
+import { collectLayersToCopy, prepareLayersForPaste, readLayerClipboard, shiftLayer, writeLayerClipboard } from '../utils/layerClipboard';
 import {
     getGroupMemberIds,
     groupElementsInOrder,
@@ -10,6 +11,12 @@ import {
     stepLayer,
     ungroupInOrder,
 } from '../utils/layerGroups';
+
+/** ISI auto-scroll ending: loop forever, back to the top once, or stay at the end. */
+export type IsiScrollEnd = 'loop' | 'top' | 'stay';
+
+/** Corner radii in px: top left, top right, bottom right, bottom left. */
+export type CornerRadii = [number, number, number, number];
 
 export type ElementType = 'text' | 'rect' | 'circle' | 'line' | 'image' | 'video' | 'isiScroll' | 'shape' | 'html' | 'piStrip';
 
@@ -167,6 +174,11 @@ export interface DesignElement {
     textAlign?: 'left' | 'center' | 'right';
     opacity?: number;
     cornerRadius?: number;
+    /**
+     * Separate corner radii (top left, top right, bottom right, bottom left).
+     * When set they replace `cornerRadius`.
+     */
+    cornerRadii?: CornerRadii;
     stroke?: string;
     strokeWidth?: number;
     /** Rect / circle fill mode; gradients use gradientStart → gradientEnd. */
@@ -211,6 +223,12 @@ export interface DesignElement {
      *   did not pick an exit preset.
      */
     endBehavior?: 'stay' | 'hide';
+    /**
+     * For a layer with no entrance animation: hidden until this time (s),
+     * then it cuts in — "show this layer from 4s". Set by dragging the
+     * layer's bar on the timeline. Unset / 0 = on screen from the start.
+     */
+    showAt?: number;
     // Word-by-word text animation (like "Real experiences. Real tips." stagger)
     textWordAnimation?: boolean;
     wordAnimationStyle?: 'fade-up' | 'slide-up' | 'slide-down' | 'slide-left' | 'slide-right' | 'moving-letters';
@@ -249,6 +267,18 @@ export interface DesignElement {
      *  scrolled, before resetting to the top (default 3). Part of the ISI's own
      *  clock, independent of the banner timeline. */
     isiHoldDuration?: number;
+    /**
+     * What the auto-scroll does once the copy reaches the bottom:
+     * 'loop' (default) holds, snaps back to the top and scrolls again, forever;
+     * 'top' holds, then returns to the top and stops; 'stay' stops at the end.
+     */
+    isiScrollEnd?: IsiScrollEnd;
+    /**
+     * Number of auto-scroll passes (unset / 0 = forever with 'loop', once with
+     * 'top' / 'stay'). After the last pass the ISI rests per `isiScrollEnd`:
+     * at the top ('loop' / 'top') or at the end ('stay'). See getIsiScrollPlan.
+     */
+    isiLoopCount?: number;
     isiLogoSrc?: string;
     isiLogoLink?: string;
     isiLogoWidth?: number;
@@ -414,6 +444,8 @@ export interface DesignState {
      */
     selectedIds: string[];
     selectedKeyframe: SelectedKeyframe | null;
+    /** Layers waiting on the layer clipboard (copy / cut), for the Paste button. */
+    clipboardLayers: number;
     playheadTime: number;
     /**
      * Auto-key: where the playhead was parked before it last moved (banner
@@ -465,6 +497,12 @@ export interface DesignState {
     removeElements: (ids: string[]) => void;
     /** Duplicates several elements in one undo step and selects the copies. */
     duplicateElements: (ids: string[]) => void;
+    /** Copies the layers (with their animations) to the layer clipboard. Returns how many. */
+    copyElements: (ids: string[]) => number;
+    /** Copies the layers, then removes them (one undo step). Returns how many. */
+    cutElements: (ids: string[]) => number;
+    /** Pastes the layer clipboard on top of this size, selected. Returns how many. */
+    pasteElements: () => number;
     removeElement: (id: string) => void;
     reorderElement: (id: string, type: 'up' | 'down' | 'top' | 'bottom') => void;
     /** Move an element to a specific z-order index (final position in the elements array). */
@@ -624,13 +662,17 @@ const keepMultiSelection = (ids: string[], existing: Set<string>): string[] => {
     return kept.length >= 2 ? kept : [];
 };
 
-/** A copy of an element, offset by 12px, with fresh ids for its keyframes/animations. */
-const cloneElement = (el: DesignElement): DesignElement => ({
+/**
+ * A copy of an element, offset by 12px, with fresh ids for its
+ * keyframes/animations. Hand-set keyframes hold absolute positions, so they
+ * move with it — otherwise the copy would snap back onto the original.
+ */
+const cloneElement = (source: DesignElement): DesignElement => {
+    const el = shiftLayer(source, 12, 12);
+    return {
     ...el,
     id: `el-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
     name: `${el.name || elementLabel(el)} Copy`,
-    x: (el.x || 0) + 12,
-    y: (el.y || 0) + 12,
     // A copy of a PI strip docked in an ISI tray becomes a free layer; a
     // second docked strip would be hidden in the same tray.
     dockedIsiId: undefined,
@@ -647,7 +689,8 @@ const cloneElement = (el: DesignElement): DesignElement => ({
         ...b,
         id: `${b.id}-copy-${Math.floor(Math.random() * 1e4)}`,
     })),
-});
+    };
+};
 
 /**
  * Inserts copies of `sources`. Copying a whole group makes a new group (on
@@ -1028,6 +1071,7 @@ export const useDesignStore = create<DesignState>((set, get) => ({
     selectedId: null,
     selectedIds: [],
     selectedKeyframe: null,
+    clipboardLayers: readLayerClipboard()?.elements.length ?? 0,
     autoKeyframe: false,
     autoKeyframeAtStart: false,
     playheadTime: 0,
@@ -1202,6 +1246,59 @@ export const useDesignStore = create<DesignState>((set, get) => ({
                 selectedKeyframe: null,
             };
         }),
+
+    copyElements: (ids) => {
+        const state = get();
+        const layers = collectLayersToCopy(state.elements, ids);
+        if (layers.length === 0) return 0;
+        writeLayerClipboard({
+            version: 1,
+            sourceProjectId: state.projectId,
+            sourceBoardId: state.activeArtboardId,
+            elements: layers,
+            cut: false,
+        });
+        set({ clipboardLayers: layers.length });
+        return layers.length;
+    },
+
+    cutElements: (ids) => {
+        const state = get();
+        const layers = collectLayersToCopy(state.elements, ids);
+        if (layers.length === 0) return 0;
+        writeLayerClipboard({
+            version: 1,
+            sourceProjectId: state.projectId,
+            sourceBoardId: state.activeArtboardId,
+            elements: layers,
+            cut: true,
+        });
+        set({ clipboardLayers: layers.length });
+        get().removeElements(layers.map((el) => el.id));
+        return layers.length;
+    },
+
+    pasteElements: () => {
+        const clip = readLayerClipboard();
+        if (!clip) return 0;
+        const state = get();
+        const pasted = prepareLayersForPaste(clip, {
+            projectId: state.projectId,
+            boardId: state.activeArtboardId,
+            canvasWidth: state.canvasWidth,
+            canvasHeight: state.canvasHeight,
+        });
+        if (pasted.length === 0) return 0;
+        const ids = pasted.map((el) => el.id);
+        set((s) => ({
+            ...saveHistory(s),
+            ...withActiveElements(s, [...s.elements, ...pasted]),
+            selectedId: ids.length === 1 ? ids[0] : null,
+            selectedIds: ids.length >= 2 ? ids : [],
+            selectedKeyframe: null,
+        }));
+        return pasted.length;
+    },
 
     duplicateElement: (id) =>
         set((state) => {

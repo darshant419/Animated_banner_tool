@@ -8,6 +8,7 @@ import {
     moveLayerRow,
     normalizeGroupOrder,
     planGrouping,
+    getShiftableStart,
     shiftElementTiming,
     stepLayer,
 } from './layerGroups';
@@ -82,6 +83,13 @@ describe('layer group ordering', () => {
         expect(shiftElementTiming(keyed, -2).anim?.keyframes[0].time).toBe(0);
         const exitOnly = { ...el('c'), exitAnimation: 'fade-out', exitDelay: 3 } as DesignElement;
         expect(shiftElementTiming(exitOnly, 1)).toEqual({ exitDelay: 4 });
+    });
+
+    it('finds how far back a layer can be shifted, ignoring still layers', () => {
+        expect(getShiftableStart({ ...el('a'), enterAnimation: 'fade-in', enterDelay: 2, textAnimation: 'x', textAnimationDelay: 3 } as DesignElement)).toBe(2);
+        expect(getShiftableStart({ ...el('b'), anim: { keyframes: [{ id: 'k', time: 1.5, easing: 'none' }, { id: 'j', time: 4, easing: 'none' }] } } as DesignElement)).toBe(1.5);
+        expect(getShiftableStart({ ...el('c'), exitAnimation: 'fade-out', exitDelay: 3 } as DesignElement)).toBe(3);
+        expect(getShiftableStart(el('still'))).toBeNull();
     });
 });
 
