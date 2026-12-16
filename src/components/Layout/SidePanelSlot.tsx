@@ -4,6 +4,15 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 export const PANEL_SLIDE_MS = 240;
 export const PANEL_SLIDE_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
+/**
+ * Window event fired when a docked panel starts (detail true) and stops
+ * (detail false) sliding. The canvas holds its pasteboard still meanwhile, so
+ * the board glides aside in one piece instead of being re-fitted every frame.
+ */
+export const PANEL_SLIDE_EVENT = 'side-panel-slide';
+const announceSlide = (active: boolean) =>
+    window.dispatchEvent(new CustomEvent<boolean>(PANEL_SLIDE_EVENT, { detail: active }));
+
 const prefersReducedMotion = () =>
     typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -40,10 +49,14 @@ export function SidePanelSlot<K extends string>({ panelKey, docked, onDismiss, r
         const instant = prefersReducedMotion();
         const transition = instant ? 'none' : `${docked ? 'width' : 'transform'} ${PANEL_SLIDE_MS}ms ${PANEL_SLIDE_EASE}`;
 
+        // Only a docked panel that really changes width moves the canvas.
+        let sliding = false;
         if (docked) {
             // From wherever it is now (mid-slide included) to the panel's width or 0.
             const from = slot.getBoundingClientRect().width;
             const to = open ? panel.offsetWidth : 0;
+            sliding = !instant && Math.abs(from - to) > 0.5;
+            if (sliding) announceSlide(true);
             slot.style.overflow = 'hidden'; // clip only while sliding
             slot.style.transition = 'none';
             slot.style.transform = '';
@@ -85,8 +98,16 @@ export function SidePanelSlot<K extends string>({ panelKey, docked, onDismiss, r
             } else {
                 setShownKey(null);
             }
+            if (sliding) {
+                sliding = false;
+                announceSlide(false);
+            }
         }, instant ? 0 : PANEL_SLIDE_MS + 40);
-        return () => window.clearTimeout(timer);
+        return () => {
+            window.clearTimeout(timer);
+            // Interrupted (re-tapped mid-slide, or unmounted): never leave the canvas frozen.
+            if (sliding) announceSlide(false);
+        };
     }, [open, shownKey, docked]);
 
     if (shownKey === null) return null;

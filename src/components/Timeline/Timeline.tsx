@@ -5,6 +5,7 @@ import {
   Sparkles, Plus, Minus, SkipBack, Magnet, Maximize2, Sliders,
   LogIn, LogOut, Timer, Video, Type, PanelTop, ChevronDown, ChevronRight, Slash,
   Group as GroupIcon, Ungroup as UngroupIcon, ClipboardCopy, ClipboardPaste,
+  ChevronsUp, ChevronsDown,
 } from 'lucide-react';
 import { useMediaQuery, BREAKPOINTS } from '../../hooks/useMediaQuery';
 import { useDesignStore, getSelectedIds, planAutoKeyMotion, type DesignElement } from '../../store/designStore';
@@ -22,7 +23,27 @@ import {
   getElementPoseAt,
   type ElementAnimationSegment,
 } from '../../utils/keyframes';
-import { buildTrackModel, type TrackSegment } from './trackModel';
+import { buildTrackModel, type TrackModel, type TrackSegment } from './trackModel';
+import { MIN_ON_SCREEN, canSetStart, layerEndPatch, layerStartPatch } from '../../utils/layerLifetime';
+import {
+  TIMELINE_KEY_STEP,
+  TIMELINE_MIN_HEIGHT,
+  LAYER_COLUMN_MIN_WIDTH,
+  clampLayerColumnWidth,
+  clampTimelineHeight,
+  loadLayerColumnWidth,
+  saveLayerColumnWidth,
+  loadTimelineHeight,
+  maxTimelineHeight,
+  saveTimelineHeight,
+} from '../../utils/timelineHeight';
+import { PANEL_SLIDE_EVENT } from '../Layout/SidePanelSlot';
+
+/** Tells the canvas its height is changing, so it holds the stage still meanwhile. */
+const announceCanvasResize = (active: boolean) =>
+  window.dispatchEvent(new CustomEvent(PANEL_SLIDE_EVENT, { detail: active }));
+/** The panel's own height transition, plus a little. */
+const HEIGHT_EASE_MS = 220;
 
 /*
  * Timeline — TheBrief-style layout:
@@ -199,6 +220,8 @@ export const Timeline: React.FC = () => {
     /** Value of the field the drag rewrites (delay / start), at drag start. */
     initialValue: number;
     initialDuration: number;
+    /** The layer's cut (hideAt) at drag start: moving the entrance carries it along. */
+    initialHideAt?: number;
   } | null>(null);
   const endMarkerRef = useRef<{ pointerId: number } | null>(null);
 
@@ -240,8 +263,173 @@ export const Timeline: React.FC = () => {
   const isLgW = useMediaQuery(BREAKPOINTS.lg);
   const isShort = useMediaQuery('(max-height: 760px)');
   const [collapsed, setCollapsed] = useState(false);
-  const panelHeight = collapsed ? 38 : isShort ? 210 : 280;
-  const layerColW = isMd ? 220 : 136;
+  // Drag the panel's top edge to make the timeline taller (up to nearly the
+  // top of the editor) or shorter; the height is remembered on this device.
+  const [customHeight, setCustomHeight] = useState<number | null>(loadTimelineHeight);
+  const [available, setAvailable] = useState(0);
+  const [resizing, setResizing] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const resizeRef = useRef<{ startY: number; startH: number; height: number } | null>(null);
+  const restoreHeightRef = useRef<number | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openHeight = available > 0
+    ? clampTimelineHeight(customHeight ?? (isShort ? 210 : 280), available)
+    : customHeight ?? (isShort ? 210 : 280);
+  const maxOpenHeight = available > 0 ? maxTimelineHeight(available) : null;
+  const isStretched = !collapsed && maxOpenHeight !== null && openHeight >= maxOpenHeight - 1;
+  const panelHeight = collapsed ? 38 : openHeight;
+
+  // The column the timeline shares with the canvas: its height caps ours.
+  useLayoutEffect(() => {
+    const column = rootRef.current?.parentElement;
+    if (!column) return;
+    const measure = () => setAvailable(column.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(column);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => () => {
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      announceCanvasResize(false);
+    }
+  }, []);
+
+  /** An animated height change (collapse, stretch, arrow keys): the canvas holds still until it settles. */
+  const changeHeightSmoothly = (apply: () => void) => {
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    else announceCanvasResize(true);
+    apply();
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null;
+      announceCanvasResize(false);
+    }, HEIGHT_EASE_MS);
+  };
+
+  const setOpenHeight = (height: number | null) => {
+    setCustomHeight(height);
+    saveTimelineHeight(height);
+  };
+
+  const togglePanelCollapsed = () => changeHeightSmoothly(() => setCollapsed((v) => !v));
+
+  /** Stretch the timeline to the top of the editor, or back to its last height. */
+  const toggleStretch = () => changeHeightSmoothly(() => {
+    if (isStretched) {
+      setOpenHeight(restoreHeightRef.current);
+      restoreHeightRef.current = null;
+    } else {
+      restoreHeightRef.current = collapsed ? customHeight : openHeight;
+      setCollapsed(false);
+      // Infinity-like: stays stretched when the window is resized.
+      setOpenHeight(100000);
+    }
+  });
+
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const startH = collapsed ? TIMELINE_MIN_HEIGHT : openHeight;
+    resizeRef.current = { startY: e.clientY, startH, height: startH };
+    if (collapsed) setCollapsed(false);
+    restoreHeightRef.current = null;
+    setResizing(true);
+    announceCanvasResize(true);
+  };
+  const moveResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = resizeRef.current;
+    if (!r) return;
+    const column = rootRef.current?.parentElement?.clientHeight ?? window.innerHeight;
+    r.height = clampTimelineHeight(r.startH + (r.startY - e.clientY), column);
+    setCustomHeight(r.height);
+  };
+  const endResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = resizeRef.current;
+    if (!r) return;
+    resizeRef.current = null;
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    setResizing(false);
+    saveTimelineHeight(r.height);
+    announceCanvasResize(false);
+  };
+  const resizeKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? TIMELINE_KEY_STEP * 4 : TIMELINE_KEY_STEP;
+    const target =
+      e.key === 'ArrowUp' ? openHeight + step :
+      e.key === 'ArrowDown' ? openHeight - step :
+      e.key === 'Home' ? TIMELINE_MIN_HEIGHT :
+      e.key === 'End' ? 100000 : null;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      toggleStretch();
+      return;
+    }
+    if (target === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    changeHeightSmoothly(() => {
+      setCollapsed(false);
+      setOpenHeight(available > 0 ? clampTimelineHeight(target, available) : target);
+    });
+  };
+  // The layer-name column can be dragged wider (long layer names) or
+  // narrower from its right edge; double-click puts it back. Remembered.
+  const defaultColW = isMd ? 220 : 136;
+  const [customColW, setCustomColW] = useState<number | null>(loadLayerColumnWidth);
+  const [panelW, setPanelW] = useState(0);
+  const [resizingCol, setResizingCol] = useState(false);
+  const colResizeRef = useRef<{ startX: number; startW: number; width: number } | null>(null);
+  const layerColW = customColW === null ? defaultColW : clampLayerColumnWidth(customColW, panelW);
+
+  useLayoutEffect(() => {
+    const panel = rootRef.current;
+    if (!panel) return;
+    const measure = () => setPanelW(panel.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
+
+  const startColResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    colResizeRef.current = { startX: e.clientX, startW: layerColW, width: layerColW };
+    setResizingCol(true);
+  };
+  const moveColResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = colResizeRef.current;
+    if (!r) return;
+    r.width = clampLayerColumnWidth(r.startW + (e.clientX - r.startX), rootRef.current?.clientWidth ?? 0);
+    setCustomColW(r.width);
+  };
+  const endColResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = colResizeRef.current;
+    if (!r) return;
+    colResizeRef.current = null;
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    setResizingCol(false);
+    saveLayerColumnWidth(r.width);
+  };
+  const colResizeKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 80 : 20;
+    const target = e.key === 'ArrowRight' ? layerColW + step : e.key === 'ArrowLeft' ? layerColW - step : e.key === 'Home' ? LAYER_COLUMN_MIN_WIDTH : null;
+    if (target === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const w = clampLayerColumnWidth(target, panelW);
+    setCustomColW(w);
+    saveLayerColumnWidth(w);
+  };
+  const resetColWidth = () => {
+    setCustomColW(null);
+    saveLayerColumnWidth(null);
+  };
 
   const [viewW, setViewW] = useState(0);
   // The ruler runs past the banner end (TheBrief-style) so the end marker can
@@ -505,13 +693,14 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
       startX: e.clientX,
       initialValue,
       initialDuration: Math.max(0.1, segment.end - segment.start),
+      initialHideAt: el.hideAt,
     };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
 
   const moveDragSegment = (e: React.PointerEvent) => {
     if (!dragSegmentRef.current) return;
-    const { elementId, segmentId, type, startX, initialValue, initialDuration } = dragSegmentRef.current;
+    const { elementId, segmentId, type, startX, initialValue, initialDuration, initialHideAt } = dragSegmentRef.current;
     // The automatic end-fade ("Disappear") is derived from the banner length,
     // not from a field the drag could rewrite, so it never re-times.
     if (segmentId === 'hide') return;
@@ -524,11 +713,15 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
       // drag start (the exit's delay is a gap after the entrance, not an
       // absolute time, so writing the absolute start made it jump).
       const next = snap(initialValue + deltaSeconds);
-      if (segmentId === 'enter') updateElement(elementId, { enterDelay: next });
+      // Moving the entrance moves the whole layer: its cut (if any) comes along.
+      const cut = initialHideAt !== undefined && initialHideAt > 0
+        ? { hideAt: Math.max(0.01, Math.round((initialHideAt + next - initialValue) * 100) / 100) }
+        : {};
+      if (segmentId === 'enter') updateElement(elementId, { enterDelay: next, ...cut });
       else if (segmentId === 'main') {
         // A distinct main animation chains after the entrance: not movable.
         if (!el.enterAnimation) {
-          updateElement(elementId, { enterDelay: next, animationDelay: next });
+          updateElement(elementId, { enterDelay: next, animationDelay: next, ...cut });
         }
       } else if (segmentId === 'loop-main') {
         updateElement(elementId, { animationDelay: next });
@@ -693,6 +886,34 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
     updateElement(d.base.id, { ...shiftElementTiming(d.base, dt), showAt: showAt > 0 ? showAt : undefined });
   };
   const endLayerShift = () => { layerShiftRef.current = null; };
+
+  // The edges of a layer's bar: drag the left one to set when it appears, the
+  // right one to set when it disappears (a layer with an exit moves its exit).
+  // Both snap to the playhead, so "from here" / "until here" is one drag.
+  const trimRef = useRef<{ base: DesignElement; edge: 'start' | 'end'; startX: number; from: number; min: number; max: number; last: number } | null>(null);
+  const startTrim = (el: DesignElement, m: TrackModel, edge: 'start' | 'end') => (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault(); e.stopPropagation();
+    selectElement(el.id);
+    const from = edge === 'start' ? m.lifeStart : m.lifeEnd;
+    trimRef.current = edge === 'start'
+      ? { base: el, edge, startX: e.clientX, from, min: 0, max: Math.max(0, m.lifeEnd - MIN_ON_SCREEN), last: from }
+      : { base: el, edge, startX: e.clientX, from, min: m.lifeStart + MIN_ON_SCREEN, max: totalDuration, last: from };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const moveTrim = (e: React.PointerEvent) => {
+    const d = trimRef.current;
+    if (!d) return;
+    const step = snapToGrid ? (pps >= 120 ? 0.05 : 0.1) : 0.01;
+    const raw = d.from + (e.clientX - d.startX) / pps;
+    const snapped = Math.abs(raw - playheadTime) * pps <= 6 ? playheadTime : Math.round(raw / step) * step;
+    const t = Math.min(d.max, Math.max(d.min, Math.round(snapped * 100) / 100));
+    if (Math.abs(t - d.last) < 0.001) return;
+    d.last = t;
+    setIsPlaying(false);
+    updateElement(d.base.id, d.edge === 'start' ? layerStartPatch(t) : layerEndPatch(d.base, t, totalDuration));
+  };
+  const endTrim = () => { trimRef.current = null; };
 
   /** Double-click a row: open the Studio with new animations pinned to that second (Alt: add a keyframe). */
   const handleRowDoubleClick = (el: DesignElement, offset = 0) => (e: React.MouseEvent) => {
@@ -901,11 +1122,38 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
 
   return (
     <div
-      className="flex flex-col z-10 select-none outline-none"
-      style={{ height: panelHeight, background: PANEL_BG, borderTop: `1px solid ${LINE}`, transition: 'height 0.18s ease-out' }}
+      ref={rootRef}
+      data-timeline-panel
+      className="relative flex flex-col z-10 select-none outline-none"
+      style={{ height: panelHeight, background: PANEL_BG, borderTop: `1px solid ${LINE}`, transition: resizing ? 'none' : 'height 0.18s ease-out' }}
       onKeyDown={handleKeyDown}
       tabIndex={0}
     >
+      {/* Resize handle along the top edge: drag up to stretch the timeline. */}
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Timeline height. Drag, or use the up and down arrow keys; Enter stretches it to the top"
+        aria-valuemin={TIMELINE_MIN_HEIGHT}
+        aria-valuemax={maxOpenHeight ?? undefined}
+        aria-valuenow={Math.round(panelHeight)}
+        tabIndex={0}
+        title="Drag to resize the timeline · double-click to stretch it to the top"
+        className="group/split absolute left-0 right-0 z-40 flex items-center justify-center cursor-row-resize touch-none outline-none focus-visible:bg-red-500/20"
+        style={{ top: -5, height: 9 }}
+        onPointerDown={startResize}
+        onPointerMove={moveResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+        onDoubleClick={toggleStretch}
+        onKeyDown={resizeKey}
+        data-timeline-resize
+      >
+        <span
+          className={`pointer-events-none h-[3px] rounded-full transition-all ${resizing ? 'w-16 opacity-100' : 'w-10 opacity-0 group-hover/split:opacity-100 group-focus-visible/split:opacity-100'}`}
+          style={{ background: resizing ? ACCENT : 'rgb(var(--ui-400))' }}
+        />
+      </div>
       {/* ── Header ───────────────────────────────────────────────────────── */}
       <div
         className="flex items-center justify-between px-3 shrink-0"
@@ -913,7 +1161,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
       >
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <button
-            onClick={() => setCollapsed((v) => !v)}
+            onClick={togglePanelCollapsed}
             className="flex items-center gap-1 text-[12px] font-semibold rounded px-1 -ml-1 hover:bg-overlay/5 transition"
             style={{ color: 'rgb(var(--ui-100))' }}
             title={collapsed ? 'Expand timeline' : 'Collapse timeline'}
@@ -1050,13 +1298,50 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
           <button onClick={() => setSnapToGrid(!snapToGrid)} className="p-1.5 rounded-md transition" style={iconBtn(snapToGrid)} title="Snap to 0.1s grid">
             <Magnet size={13} />
           </button>
+          <div style={{ width: 1, height: 16, background: 'rgb(var(--ui-650))' }} />
+          <button
+            onClick={toggleStretch}
+            className="p-1.5 rounded-md transition"
+            style={iconBtn(isStretched)}
+            title={isStretched ? 'Restore the timeline height' : 'Stretch the timeline to the top (or drag its top edge)'}
+            aria-label={isStretched ? 'Restore the timeline height' : 'Stretch the timeline to the top'}
+            aria-pressed={isStretched}
+            data-timeline-stretch
+          >
+            {isStretched ? <ChevronsDown size={13} /> : <ChevronsUp size={13} />}
+          </button>
         </div>
       </div>
 
       {/* ── Workspace ────────────────────────────────────────────────────── */}
       <div className="flex-1 flex min-h-0" style={{ display: collapsed ? 'none' : undefined }}>
         {/* Left: transport + layer list */}
-        <div className="shrink-0 flex flex-col" style={{ width: layerColW, borderRight: `1px solid ${LINE}` }}>
+        <div className="relative shrink-0 flex flex-col" style={{ width: layerColW, borderRight: `1px solid ${LINE}` }} data-layer-column>
+          {/* Drag the column's right edge to widen it for long layer names. */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Layer column width. Drag, or use the left and right arrow keys"
+            aria-valuemin={LAYER_COLUMN_MIN_WIDTH}
+            aria-valuenow={Math.round(layerColW)}
+            tabIndex={0}
+            title="Drag to widen the layer names · double-click to reset"
+            // Inside the column: the playhead's grip sits just past its edge at 0s.
+            className="group/colsplit absolute top-0 bottom-0 z-50 flex justify-end cursor-col-resize touch-none outline-none focus-visible:bg-red-500/20"
+            style={{ right: 0, width: 8 }}
+            onPointerDown={startColResize}
+            onPointerMove={moveColResize}
+            onPointerUp={endColResize}
+            onPointerCancel={endColResize}
+            onDoubleClick={resetColWidth}
+            onKeyDown={colResizeKey}
+            data-layer-column-resize
+          >
+            <span
+              className={`pointer-events-none w-[3px] h-full transition-opacity ${resizingCol ? 'opacity-100' : 'opacity-0 group-hover/colsplit:opacity-100 group-focus-visible/colsplit:opacity-100'}`}
+              style={{ background: resizingCol ? ACCENT : 'rgb(var(--ui-400))' }}
+            />
+          </div>
           <div className="flex items-center gap-1.5 px-2 shrink-0" style={{ height: RULER_H, borderBottom: `1px solid ${LINE}` }}>
             <button
               onClick={() => scrubTo(0)}
@@ -1502,7 +1787,7 @@ ${timed.length ? 'Drag to move every animated layer in this group in time' : 'No
                     >
                       {/* Lifetime pill + its blocks */}
                       <div
-                        className="absolute"
+                        className="absolute group/life"
                         style={{ top: (ROW_H - PILL_H) / 2, left: 0, right: 0, height: PILL_H }}
                       >
                         <div
@@ -1517,8 +1802,8 @@ ${timed.length ? 'Drag to move every animated layer in this group in time' : 'No
                             boxShadow: isSelected ? `inset 0 0 0 1.5px ${alpha(m.color, 0.9)}` : `inset 0 0 0 1px ${alpha(m.color, 0.25)}`,
                           }}
                           title={m.enter
-                            ? 'Drag to move this layer in time'
-                            : `On screen from ${m.lifeStart.toFixed(2)}s — drag to show it from another time`}
+                            ? `On screen ${m.lifeStart.toFixed(2)}s – ${m.lifeEnd.toFixed(2)}s · drag to move this layer in time, or drag the bar's right edge to set when it disappears`
+                            : `On screen ${m.lifeStart.toFixed(2)}s – ${m.lifeEnd.toFixed(2)}s · drag to move it, or drag either edge to set when it appears / disappears`}
                           onPointerDown={m.enter ? startDragSegment(el, m.enter, 'move') : startLayerShift(el)}
                           onPointerMove={m.enter ? undefined : moveLayerShift}
                           onPointerUp={m.enter ? undefined : endLayerShift}
@@ -1530,6 +1815,40 @@ ${timed.length ? 'Drag to move every animated layer in this group in time' : 'No
                         {m.exit && renderSegment(el, m.exit, m.color)}
                         {m.text && renderSegment(el, m.text, m.color, textOverlapsEnter ? 'bottom' : undefined)}
                         {m.spin && renderSegment(el, m.spin, m.color)}
+
+                        {/* Bar edges: when the layer appears / disappears */}
+                        {canSetStart(el) && (
+                          <div
+                            data-life-start={el.id}
+                            className={`absolute flex items-center justify-center cursor-ew-resize touch-none transition-opacity ${isSelected ? 'opacity-100' : 'opacity-0 group-hover/life:opacity-100'}`}
+                            style={{ left: lifeLeft - 4, width: 9, top: 0, height: PILL_H, zIndex: 9 }}
+                            title={`Appears at ${m.lifeStart.toFixed(2)}s · drag to change (snaps to the playhead)`}
+                            onPointerDown={startTrim(el, m, 'start')}
+                            onPointerMove={moveTrim}
+                            onPointerUp={endTrim}
+                            onPointerCancel={endTrim}
+                            onDoubleClick={(e) => e.stopPropagation()}
+                          >
+                            <span className="pointer-events-none rounded-full" style={{ width: 3, height: PILL_H - 10, background: '#fff', boxShadow: `0 0 0 1px ${alpha(m.color, 0.9)}` }} />
+                          </div>
+                        )}
+                        <div
+                          data-life-end={el.id}
+                          className={`absolute flex items-center justify-center cursor-ew-resize touch-none transition-opacity ${isSelected ? 'opacity-100' : 'opacity-0 group-hover/life:opacity-100'}`}
+                          style={{ left: lifeLeft + lifeWidth - 5, width: 9, top: 0, height: PILL_H, zIndex: 9 }}
+                          title={m.exit && m.exit.id === 'exit'
+                            ? `Leaves at ${m.lifeEnd.toFixed(2)}s (end of its exit) · drag to change (snaps to the playhead)`
+                            : el.hideAt
+                              ? `Disappears at ${m.lifeEnd.toFixed(2)}s · drag to change, or to the banner end to keep it`
+                              : 'On screen to the end · drag left to make it disappear earlier (snaps to the playhead)'}
+                          onPointerDown={startTrim(el, m, 'end')}
+                          onPointerMove={moveTrim}
+                          onPointerUp={endTrim}
+                          onPointerCancel={endTrim}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                        >
+                          <span className="pointer-events-none rounded-full" style={{ width: 3, height: PILL_H - 10, background: '#fff', boxShadow: `0 0 0 1px ${alpha(m.color, 0.9)}` }} />
+                        </div>
 
                         {/* Manual keyframes */}
                         {manualKfs.map((kf) => {

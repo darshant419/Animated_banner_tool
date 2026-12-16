@@ -117,6 +117,19 @@ export interface Artboard {
     height: number;
     /** Elements belonging to this artboard (each size keeps its own layout). */
     elements: DesignElement[];
+    /** Ruler guides drawn on this size (editor only, never exported). */
+    guides?: Guide[];
+}
+
+/**
+ * A ruler guide: a line across the canvas that layers snap to. `axis: 'x'`
+ * is a vertical line at x = pos, `axis: 'y'` a horizontal one at y = pos, in
+ * banner pixels from the artboard's top-left corner.
+ */
+export interface Guide {
+    id: string;
+    axis: 'x' | 'y';
+    pos: number;
 }
 
 export interface DesignElement {
@@ -229,6 +242,12 @@ export interface DesignElement {
      * layer's bar on the timeline. Unset / 0 = on screen from the start.
      */
     showAt?: number;
+    /**
+     * The layer cuts off screen at this time (s) — "show it until 7s". Set by
+     * dragging the right edge of the layer's bar on the timeline (a layer with
+     * an exit animation moves its exit instead). Unset = on screen to the end.
+     */
+    hideAt?: number;
     // Word-by-word text animation (like "Real experiences. Real tips." stagger)
     textWordAnimation?: boolean;
     wordAnimationStyle?: 'fade-up' | 'slide-up' | 'slide-down' | 'slide-left' | 'slide-right' | 'moving-letters';
@@ -555,6 +574,8 @@ export interface DesignState {
     removeArtboard: (id: string) => void;
     setActiveArtboard: (id: string) => void;
     setMultiArtboardView: (value: boolean) => void;
+    /** Replaces one size's ruler guides (one undo step). */
+    setArtboardGuides: (artboardId: string, guides: Guide[]) => void;
 
     // Global Actions
     reset: () => void;
@@ -1665,6 +1686,20 @@ export const useDesignStore = create<DesignState>((set, get) => ({
         }),
 
     setMultiArtboardView: (value) => set({ multiArtboardView: value, selectedId: null, selectedIds: [] }),
+
+    setArtboardGuides: (artboardId, guides) =>
+        set((state) => {
+            const board = state.artboards.find((a) => a.id === artboardId);
+            if (!board) return state;
+            const before = board.guides ?? [];
+            const same = before.length === guides.length
+                && before.every((g, i) => g.id === guides[i].id && g.axis === guides[i].axis && g.pos === guides[i].pos);
+            if (same) return state;
+            return {
+                ...saveHistory(state),
+                artboards: state.artboards.map((a) => (a.id === artboardId ? { ...a, guides } : a)),
+            };
+        }),
 
     setSize: (width, height) =>
         set((state) => {

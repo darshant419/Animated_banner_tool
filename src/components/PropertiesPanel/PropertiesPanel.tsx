@@ -35,6 +35,8 @@ import { ShadowControls } from './ShadowControls';
 import { SpinControls } from './SpinControls';
 import { applyCrop, isCropped } from '../../utils/imageCrop';
 import { changePivotKeepingBox, cornerToPivot, getBoxCorner, resizeKeepingCorner } from '../../utils/boxPosition';
+import { canSetStart, getExitSegment, layerEndPatch, layerStartPatch } from '../../utils/layerLifetime';
+import { buildTrackModel } from '../Timeline/trackModel';
 import { openImageCrop } from '../ImageCrop/openImageCrop';
 import { AlignControls, MultiSelectionPanel } from './AlignControls';
 import { LoopCountControl } from '../Animation/LoopCountControl';
@@ -1137,6 +1139,63 @@ export const PropertiesPanel: React.FC = () => {
     /* ---------------------------------------------------- animate tab */
     const animateTab = (
         <>
+            {(() => {
+                // When the layer is on screen: the same ends as its bar on the timeline.
+                const life = buildTrackModel(el, totalDuration);
+                const startEditable = canSetStart(el);
+                const exitTimed = Boolean(getExitSegment(el, totalDuration));
+                const trimmed = (startEditable && (el.showAt ?? 0) > 0) || (el.hideAt ?? 0) > 0;
+                return (
+                    <Section
+                        id="on-screen"
+                        title="On screen"
+                        action={trimmed ? (
+                            <HeaderLink
+                                onClick={() => update({ showAt: undefined, hideAt: undefined })}
+                                icon={<RotateCcw size={11} />}
+                                title="Show this layer for the whole banner again"
+                            >
+                                Whole banner
+                            </HeaderLink>
+                        ) : undefined}
+                    >
+                        <Grid>
+                            <NumberField
+                                label="From"
+                                data-field="on-screen-from"
+                                step={0.1}
+                                min={0}
+                                suffix="s"
+                                disabled={!startEditable}
+                                title={startEditable
+                                    ? 'When the layer appears (it is hidden before). Same as dragging the left edge of its bar on the timeline.'
+                                    : 'Set by its entrance animation: move the entrance on the timeline (or pin it in the Studio).'}
+                                value={Math.round((startEditable ? el.showAt ?? 0 : life.lifeStart) * 100) / 100}
+                                onChange={(v) => v !== undefined && update(layerStartPatch(v))}
+                            />
+                            <NumberField
+                                label="Until"
+                                data-field="on-screen-until"
+                                step={0.1}
+                                min={0}
+                                suffix="s"
+                                allowEmpty={!exitTimed}
+                                placeholder={`${totalDuration}s (end)`}
+                                title={exitTimed
+                                    ? 'When the layer has left: its exit animation ends here. Same as dragging the right edge of its bar.'
+                                    : 'When the layer disappears. Empty = it stays to the end of the banner. Same as dragging the right edge of its bar.'}
+                                value={exitTimed
+                                    ? Math.round(life.lifeEnd * 100) / 100
+                                    : el.hideAt && el.hideAt > 0 ? el.hideAt : undefined}
+                                onChange={(v) => update(v === undefined ? { hideAt: undefined } : layerEndPatch(el, v, totalDuration))}
+                            />
+                        </Grid>
+                        {!exitTimed && (el.hideAt ?? 0) > 0 && (el.hideAt ?? 0) <= life.lifeStart && (
+                            <Hint tone="warn">It would disappear before it appears ({life.lifeStart.toFixed(2)}s), so it stays on screen.</Hint>
+                        )}
+                    </Section>
+                );
+            })()}
             <Section
                 id="keyframe"
                 title="Keyframe"

@@ -542,11 +542,55 @@ export const getElementKeyframes = (el: DesignElement, totalDuration?: number): 
     }
 
     out = applyShowAt(el, out);
+    out = applyHideAt(el, out);
     return out.sort((a, b) => a.time - b.time);
 };
 
+/** When the layer cuts off screen (its `hideAt`), or null when it stays to the end. */
+export const getHideAt = (el: DesignElement): number | null =>
+    typeof el.hideAt === 'number' && el.hideAt > 0 && el.hideAt > getShowAt(el) ? el.hideAt : null;
+
+/**
+ * `hideAt`: the layer is on screen until then and cuts out at that moment.
+ * The tween still running at the cut is resampled up to it, so the part that
+ * is seen keeps its exact curve (an extra frame there would re-time it: every
+ * channel tweens from the previous frame). Frames after the cut play hidden.
+ */
+const applyHideAt = (el: DesignElement, frames: AnimationKeyframe[]): AnimationKeyframe[] => {
+    const at = getHideAt(el);
+    if (at === null) return frames;
+    const sorted = [...frames].sort((a, b) => a.time - b.time);
+    const base = getElementBaseState(el);
+    const pose = (t: number) => {
+        const p = samplePoseAt(sorted, t, base);
+        return { x: p.x, y: p.y, rotation: p.rotation, scaleX: p.scaleX, scaleY: p.scaleY, blur: p.blur, opacity: p.opacity };
+    };
+    const before = sorted.filter((f) => f.time < at);
+    const after = sorted.filter((f) => f.time >= at);
+    const out: AnimationKeyframe[] = [...before];
+    const lastBefore = before.length ? before[before.length - 1].time : null;
+    const cutFrom = Math.max(0, at - SHOW_AT_CUT);
+    const next = after[0];
+    if (next && lastBefore !== null && cutFrom - lastBefore > 1e-6) {
+        // Linear pieces along the running tween, up to the cut.
+        const span = cutFrom - lastBefore;
+        const linear = !next.easing || next.easing === 'none' || next.easing === 'linear';
+        const steps = linear ? 1 : Math.min(24, Math.max(2, Math.ceil(span / 0.05)));
+        for (let k = 1; k <= steps; k++) {
+            const t = lastBefore + (span * k) / steps;
+            out.push({ ...pose(t), id: uid(), time: t, easing: 'none' });
+        }
+    } else if (lastBefore === null || cutFrom - lastBefore > 1e-6) {
+        // Nothing running into the cut: hold the pose on screen until it.
+        out.push({ ...pose(cutFrom), id: uid(), time: cutFrom, easing: 'none' });
+    }
+    out.push({ ...pose(at), id: uid(), time: at, opacity: 0, easing: 'none' });
+    after.forEach((f) => out.push({ ...f, opacity: 0 }));
+    return out;
+};
+
 /** Layers whose start is their entrance (it already hides them until then). */
-const hasEntrance = (el: DesignElement): boolean =>
+export const hasEntrance = (el: DesignElement): boolean =>
     !!(el.anim && el.anim.keyframes.length > 0 ? keyframeEntrance(el) : getEntrancePreset(el));
 
 /** When a layer without an entrance first appears (its `showAt`), or 0. */
@@ -591,6 +635,7 @@ const motionEndBeforeLoop = (el: DesignElement): number => {
         endBehavior: undefined,
         animations: undefined,
         showAt: undefined,
+        hideAt: undefined,
     };
     const frames = getElementKeyframes(core);
     return frames.length > 0 ? Math.max(...frames.map((f) => f.time)) : 0;

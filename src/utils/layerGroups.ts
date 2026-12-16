@@ -270,6 +270,12 @@ export const shiftElementTiming = (el: DesignElement, dt: number): Partial<Desig
     }
     if (el.textAnimation) patch.textAnimationDelay = clamp((el.textAnimationDelay || 0) + dt);
     if (el.animations?.length) patch.animations = el.animations.map((b) => ({ ...b, start: clamp(b.start + dt) }));
+    // When it appears / cuts out moves with it.
+    if (typeof el.showAt === 'number' && el.showAt > 0) {
+        const at = clamp(el.showAt + dt);
+        patch.showAt = at > 0 ? at : undefined;
+    }
+    if (typeof el.hideAt === 'number' && el.hideAt > 0) patch.hideAt = Math.max(0.01, clamp(el.hideAt + dt));
     return patch;
 };
 
@@ -288,5 +294,6 @@ export const getShiftableStart = (el: DesignElement): number | null => {
     else if (el.exitAnimation && el.exitAnimation !== 'none') starts.push(el.exitDelay || 0);
     if (el.textAnimation) starts.push(el.textAnimationDelay || 0);
     el.animations?.forEach((b) => starts.push(b.start));
+    if (typeof el.showAt === 'number' && el.showAt > 0) starts.push(el.showAt);
     return starts.length ? Math.max(0, Math.min(...starts)) : null;
 };

@@ -1,10 +1,10 @@
 import React, { useRef, useEffect, useState, useCallback, useLayoutEffect, useMemo, memo } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import {
   Stage, Layer, Rect, Circle, Line, Text, Transformer, Image as KonvaImage, Group, Shape,
 } from 'react-konva';
 import { useDesignStore, getSelectedIds, planAutoKeyMotion, type Artboard, type DesignElement } from '../../store/designStore';
-import { LayoutGrid, Square, Link2, ZoomIn, ZoomOut } from 'lucide-react';
+import { LayoutGrid, Square, Link2, ZoomIn, ZoomOut, EyeOff } from 'lucide-react';
 import Konva from 'konva';
 import { toCanvas as htmlToCanvas } from 'html-to-image';
 
@@ -13,7 +13,8 @@ import { ISIOverlay } from './ISIOverlay';
 import { InlineTextEditor } from './InlineTextEditor';
 import { buildMasterTimeline, registerMasterSeeker, unregisterMasterSeeker } from './AnimationHelpers';
 import { ShapePath } from './ShapePath';
-import { getDesignPose, getElementBaseState, getElementTransformOffset, getKeyframeOffset, samplePoseAt } from '../../utils/keyframes';
+import { getDesignPose, getElementBaseState, getElementPoseAt, getElementTransformOffset, getKeyframeOffset, samplePoseAt } from '../../utils/keyframes';
+import { buildTrackModel } from '../Timeline/trackModel';
 import { getPiStripStyle, hasPiExtras } from '../../utils/bannerExport';
 import { buildBannerPackage, zipBannerPackage } from '../../utils/bannerPackage';
 import { buildClickTagPlanForElements, linkKey } from '../../utils/bannerExport';
@@ -28,6 +29,12 @@ import { getKonvaCrop } from '../../utils/imageCrop';
 import { openImageCrop } from '../ImageCrop/openImageCrop';
 import { SceneCanvas } from 'konva/lib/Canvas';
 import { getGroupMemberIds } from '../../utils/layerGroups';
+import { PANEL_SLIDE_EVENT } from '../Layout/SidePanelSlot';
+import { CanvasRulers } from './CanvasRulers';
+import { GuidesMenu } from './GuidesMenu';
+import { useCanvasView } from '../../store/canvasViewStore';
+import { RULER_SIZE, boxStops, nearestStop, snapEdges } from '../../utils/rulerGuides';
+import type { Vector2d } from 'konva/lib/types';
 
 let measureCtx: CanvasRenderingContext2D | null = null;
 /** Width of a single line of text in a CSS font, as the canvas draws it. */
@@ -857,6 +864,9 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
   const [editingISI, setEditingISI] = useState<{ id: string; header: string; html: string } | null>(null);
 
   const elements = board.elements;
+  // Ruler guides of this size that layers snap to (when shown and snapping is on).
+  const snapToGuides = useCanvasView((s) => s.snapToGuides && s.showGuides);
+  const boardGuides = board.guides;
 
   // Every selected element (one, or several with Shift-click / box select).
   const selection = useMemo(() => getSelectedIds({ selectedId, selectedIds }), [selectedId, selectedIds]);
@@ -1111,8 +1121,15 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     const scroller = wrapper?.closest<HTMLElement>('[data-canvas-workspace]');
     if (!wrapper || !scroller) return;
     let raf = 0;
+    // A side panel is sliding: the workspace changes width every frame. Re-fitting
+    // the stage each frame (a frame behind the board's CSS centring, plus a full
+    // redraw) made the board shake, so the stage keeps its size and rides along
+    // with the board until the slide ends, then is fitted once.
+    let sliding = false;
+    let restoreOverflow: string | null = null;
     const measure = () => {
       raf = 0;
+      if (sliding) return;
       const w = wrapper.getBoundingClientRect();
       const sc = scroller.getBoundingClientRect();
       const left = sc.left + scroller.clientLeft;
@@ -1126,41 +1143,98 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       };
       setBleedGaps((prev) => (prev.l === next.l && prev.t === next.t && prev.r === next.r && prev.b === next.b ? prev : next));
     };
-    const schedule = () => { if (!raf) raf = requestAnimationFrame(measure); };
+    const schedule = () => { if (!raf && !sliding) raf = requestAnimationFrame(measure); };
+    const finishSlide = () => {
+      raf = 0;
+      if (sliding) return; // another slide started meanwhile
+      // Fit the stage first, with the workspace still clipped: given back its
+      // scrollbars while the held stage overhangs, it would measure narrower.
+      flushSync(measure);
+      if (restoreOverflow !== null) {
+        scroller.style.overflow = restoreOverflow;
+        restoreOverflow = null;
+      }
+    };
+    const onSlide = (e: Event) => {
+      const active = Boolean((e as CustomEvent<boolean>).detail);
+      if (active === sliding) return;
+      sliding = active;
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      if (active) {
+        // While the workspace narrows the held stage can reach past its edge;
+        // clip it rather than flash scrollbars (only when there are none to keep).
+        if (restoreOverflow === null && scroller.scrollWidth <= scroller.clientWidth && scroller.scrollHeight <= scroller.clientHeight) {
+          restoreOverflow = scroller.style.overflow;
+          scroller.style.overflow = 'hidden';
+        }
+      } else {
+        // Next frame, outside any React commit (the end can come from a cleanup).
+        raf = requestAnimationFrame(finishSlide);
+      }
+    };
     measure();
     const ro = new ResizeObserver(schedule);
     ro.observe(scroller);
     ro.observe(wrapper);
     scroller.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
+    window.addEventListener(PANEL_SLIDE_EVENT, onSlide);
     return () => {
       if (raf) cancelAnimationFrame(raf);
       ro.disconnect();
       scroller.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
+      window.removeEventListener(PANEL_SLIDE_EVENT, onSlide);
+      if (restoreOverflow !== null) scroller.style.overflow = restoreOverflow;
     };
   }, [bleed, board.width, board.height, zoom]);
   const gaps = bleed ? bleedGaps : NO_BLEED;
   const hasBleed = gaps.l + gaps.t + gaps.r + gaps.b > 0;
+  // react-konva resizes the stage (which redraws it at once, still at the old
+  // x / y) before it moves it, then only schedules a redraw for the next frame.
+  // Meanwhile the stage's box has already moved, so for one frame the board was
+  // painted at the old offset: a doubled artboard that flashed at the end of
+  // every side-panel slide. Redraw now, once every stage prop is in (this
+  // effect runs after the Stage's own), with the pasteboard bands read from a
+  // ref because the layer's children are reconciled a tick later.
+  const gapsRef = useRef(gaps);
+  useLayoutEffect(() => {
+    gapsRef.current = gaps;
+    stageRef.current?.draw();
+  }, [gaps, zoom]);
 
   // Clicking anywhere on a non-focused board makes it the active editing target.
   const activate = useCallback(() => {
     if (!isActive) setActiveArtboard(board.id);
   }, [isActive, board.id, setActiveArtboard]);
 
-  const getLineGuideStops = useCallback((skipShapeId: string) => {
-    const vertical = [0, board.width / 2, board.width];
-    const horizontal = [0, board.height / 2, board.height];
+  /**
+   * Where a dragged layer or resize handle snaps (banner px): the artboard's
+   * edges and centre, the other layers' edges and centres as they are drawn
+   * (their real boxes, whatever their pivot, rotation or current pose), and
+   * the size's ruler guides.
+   */
+  const getLineGuideStops = useCallback((skipIds: readonly string[]) => {
+    const vertical = boxStops(0, board.width);
+    const horizontal = boxStops(0, board.height);
     elements.forEach((el) => {
-      if (el.id === skipShapeId) return;
-      vertical.push(el.x, el.x + (el.width || 0) / 2, el.x + (el.width || 0));
-      horizontal.push(el.y, el.y + (el.height || 0) / 2, el.y + (el.height || 0));
+      if (skipIds.includes(el.id) || el.visible === false) return;
+      const node = nodeRefs.current.get(el.id);
+      const layer = node?.getLayer();
+      if (!node || !layer || !node.isVisible()) return;
+      const box = node.getClientRect({ relativeTo: layer });
+      vertical.push(...boxStops(box.x, box.width));
+      horizontal.push(...boxStops(box.y, box.height));
     });
+    if (snapToGuides) {
+      boardGuides?.forEach((g) => (g.axis === 'x' ? vertical : horizontal).push(g.pos));
+    }
     return {
       vertical: Array.from(new Set(vertical)),
       horizontal: Array.from(new Set(horizontal)),
     };
-  }, [elements, board.width, board.height]);
+  }, [elements, board.width, board.height, snapToGuides, boardGuides]);
 
   const getObjectSnappingEdges = (node: Konva.Node) => {
     // Banner coordinates (independent of zoom and the pasteboard offset), the
@@ -1191,29 +1265,51 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       syncRichTextOverlays();
       return;
     }
-    const lineGuideStops = getLineGuideStops(e.target.id());
+    const lineGuideStops = getLineGuideStops([e.target.id()]);
     const itemBounds = getObjectSnappingEdges(e.target);
     const resultGuides: { x?: number, y?: number }[] = [];
-
-    itemBounds.vertical.forEach((itemBound) => {
-      lineGuideStops.vertical.forEach((guide) => {
-        if (Math.abs(guide - itemBound.guide) < GUIDELINE_OFFSET) {
-          resultGuides.push({ x: guide });
-          e.target.x(guide - itemBound.offset);
-        }
-      });
-    });
-    itemBounds.horizontal.forEach((itemBound) => {
-      lineGuideStops.horizontal.forEach((guide) => {
-        if (Math.abs(guide - itemBound.guide) < GUIDELINE_OFFSET) {
-          resultGuides.push({ y: guide });
-          e.target.y(guide - itemBound.offset);
-        }
-      });
-    });
+    // The same reach on screen at any zoom; the closest edge on each axis wins.
+    const tolerance = GUIDELINE_OFFSET / zoom;
+    const snapX = snapEdges(itemBounds.vertical, lineGuideStops.vertical, tolerance);
+    if (snapX) {
+      e.target.x(snapX.nodePos);
+      resultGuides.push({ x: snapX.line });
+    }
+    const snapY = snapEdges(itemBounds.horizontal, lineGuideStops.horizontal, tolerance);
+    if (snapY) {
+      e.target.y(snapY.nodePos);
+      resultGuides.push({ y: snapY.line });
+    }
     setGuides(resultGuides);
     syncRichTextOverlay(e.target.id());
-  }, [getLineGuideStops, syncRichTextOverlay, syncRichTextOverlays]);
+  }, [getLineGuideStops, syncRichTextOverlay, syncRichTextOverlays, zoom]);
+
+  /**
+   * Resize handles snap too: the dragged handle lands on an artboard edge or
+   * centre, another layer's edge or a ruler guide. Unrotated boxes only (a
+   * rotated box's handles don't move along the guides' axes).
+   */
+  const snapAnchor = useCallback((_oldPos: Vector2d, newPos: Vector2d): Vector2d => {
+    const tr = trRef.current;
+    const layer = tr?.getLayer();
+    const anchor = tr?.getActiveAnchor();
+    if (!tr || !layer || !anchor || anchor === 'rotater') return newPos;
+    const turn = ((tr.rotation() % 360) + 360) % 360;
+    if (turn > 0.5 && turn < 359.5) return newPos;
+    const toLayer = layer.getAbsoluteTransform().copy().invert();
+    const p = toLayer.point(newPos);
+    const stops = getLineGuideStops(selectionRef.current);
+    const tolerance = GUIDELINE_OFFSET / zoom;
+    // Side handles move one axis only.
+    const hitX = anchor.includes('center') ? null : nearestStop(p.x, stops.vertical, tolerance);
+    const hitY = anchor.startsWith('middle') ? null : nearestStop(p.y, stops.horizontal, tolerance);
+    const lines: { x?: number, y?: number }[] = [];
+    if (hitX) lines.push({ x: hitX.stop });
+    if (hitY) lines.push({ y: hitY.stop });
+    setGuides(lines);
+    if (!hitX && !hitY) return newPos;
+    return layer.getAbsoluteTransform().point({ x: hitX ? hitX.stop : p.x, y: hitY ? hitY.stop : p.y });
+  }, [getLineGuideStops, zoom]);
 
   // Group drag start (fires for the grabbed node and each node the
   // Transformer drags along): remember where every selected node started.
@@ -1287,6 +1383,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
   }, [elements, selectedKeyframe, autoKeyframe, playheadTime, recordCanvasKeyframe, recordCanvasKeyframes, updateElement, updateElements]);
 
   const handleTransformEnd = useCallback((e: any) => {
+    setGuides([]);
     const node = e.target;
     const id = node.id();
     const el = elements.find((item) => item.id === id);
@@ -1328,12 +1425,14 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
         { nearestRotation: true },
       );
     } else {
+      // 4 decimals: a handle snapped to a guide lands on e.g. 169, not 168.99999999999991.
+      const r4 = (v: number) => Math.round(v * 10000) / 10000;
       updateElement(id, {
-        x: node.x(),
-        y: node.y(),
-        width: node.width() * node.scaleX(),
-        height: node.height() * node.scaleY(),
-        rotation: node.rotation(),
+        x: r4(node.x()),
+        y: r4(node.y()),
+        width: r4(node.width() * node.scaleX()),
+        height: r4(node.height() * node.scaleY()),
+        rotation: r4(node.rotation()),
       });
       node.scaleX(1);
       node.scaleY(1);
@@ -1691,6 +1790,14 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
   const isEditingKeyframe = Boolean(activeKfTarget || (autoKeyframe && (playheadTime > 0.04 || hasKfAtPlayhead)));
   // Auto-key: the stretch a recording here would animate over.
   const autoKeyPlan = autoKeyframe && selectedElement ? planAutoKeyMotion(selectedElement, playheadTime, autoKeyFrom) : null;
+  // The selected layer is not on screen at the playhead (before it appears or
+  // after it has gone): only its selection box would show, which reads as if
+  // the layer were there. Say so, with when it is on screen. (At exactly 0s,
+  // paused, every layer is shown at rest for editing.)
+  const offScreenLife = isActive && !isPlaying && !isMulti && selectedElement && playheadTime > 0
+    && (getElementPoseAt(selectedElement, playheadTime, totalDuration).opacity ?? 100) <= 1
+    ? buildTrackModel(selectedElement, totalDuration)
+    : null;
 
   return (
     <div
@@ -1731,6 +1838,18 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
                   : autoKeyPlan
                     ? `Moves ${autoKeyPlan.start.toFixed(2)}s → ${playheadTime.toFixed(2)}s${autoKeyPlan.hold ? ' · holds still before' : ''}`
                     : hasKfAtPlayhead ? 'Drag / scale / rotate to edit this keyframe' : 'Drag / scale / rotate to record'}
+          </span>
+        </div>
+      )}
+      {offScreenLife && (
+        <div
+          data-offscreen-badge
+          className={`absolute z-30 pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-ui-900/90 text-sky-300 border border-sky-500/40 shadow-lg backdrop-blur ${bleed ? 'top-full mt-2 left-0 whitespace-nowrap' : 'bottom-2 left-2 max-w-[calc(100%-16px)]'}`}
+        >
+          <EyeOff size={12} className="shrink-0" />
+          <span className="whitespace-nowrap">Not on screen at {playheadTime.toFixed(2)}s</span>
+          <span className="text-gray-400 text-[10px] ml-1 truncate">
+            shows {offScreenLife.lifeStart.toFixed(2)}s – {offScreenLife.lifeEnd.toFixed(2)}s
           </span>
         </div>
       )}
@@ -1791,10 +1910,12 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
               opacity={isPlaying ? 1 : BLEED_FADE}
               globalCompositeOperation="destination-out"
               sceneFunc={(ctx, shape) => {
-                const ox = -gaps.l / zoom;
-                const oy = -gaps.t / zoom;
-                const right = board.width + gaps.r / zoom;
-                const bottom = board.height + gaps.b / zoom;
+                const g = gapsRef.current;
+                const z = shape.getStage()?.scaleX() || zoom;
+                const ox = -g.l / z;
+                const oy = -g.t / z;
+                const right = board.width + g.r / z;
+                const bottom = board.height + g.b / z;
                 ctx.beginPath();
                 ctx.rect(ox, oy, right - ox, -oy);                       // top band
                 ctx.rect(ox, board.height, right - ox, bottom - board.height); // bottom band
@@ -1876,10 +1997,13 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
               }
               rotateEnabled={!isMulti && selectedElement?.type !== 'isiScroll'}
               ignoreStroke={selectedElement?.type === 'isiScroll'}
+              anchorDragBoundFunc={snapAnchor}
               borderStroke={isEditingKeyframe ? '#f59e0b' : 'rgb(0, 161, 255)'}
               anchorStroke={isEditingKeyframe ? '#f59e0b' : 'rgb(0, 161, 255)'}
               anchorFill="#ffffff"
-              borderDash={isEditingKeyframe ? [4, 4] : undefined}
+              borderDash={isEditingKeyframe ? [4, 4] : offScreenLife ? [3, 3] : undefined}
+              // Fainter while the layer itself is not on screen at the playhead.
+              opacity={offScreenLife ? 0.55 : 1}
               onTransform={() => {
                 if (selectedId) syncRichTextOverlay(selectedId);
               }}
@@ -2092,6 +2216,10 @@ export const DesignCanvas: React.FC = () => {
   }, []);
 
   const activeBoard = artboards.find((a) => a.id === activeArtboardId) ?? artboards[0];
+  const activeBoardId = activeBoard?.id;
+  const getActiveStage = useCallback(() => (activeBoardId ? stageRegistry.current.get(activeBoardId) : undefined), [activeBoardId]);
+  const showRulers = useCanvasView((s) => s.showRulers);
+  const rulersShown = showRulers && !multiArtboardView && !!activeBoard;
 
   // Export PNG (focused size).
   useEffect(() => {
@@ -2233,8 +2361,13 @@ export const DesignCanvas: React.FC = () => {
     // Outer wrapper doesn't scroll, so the floating toolbars stay put while the
     // (possibly zoomed-in) board scrolls underneath them.
     <div className="flex-1 flex min-w-0 min-h-0 relative overflow-hidden">
-      {/* View mode toggle */}
-      <div className="absolute top-4 right-4 z-50 flex items-center gap-1 bg-ui-850 border border-ui-600 rounded-lg p-1 shadow-lg">
+      {/* View mode toggle, and the rulers & guides menu (below the top ruler). */}
+      <div
+        className="absolute right-4 z-50 flex items-center gap-1 bg-ui-850 border border-ui-600 rounded-lg p-1 shadow-lg"
+        style={{ top: rulersShown ? RULER_SIZE + 10 : 16 }}
+      >
+        <GuidesMenu board={activeBoard} singleView={!multiArtboardView} />
+        <div className="w-px h-5 bg-ui-600 mx-0.5" aria-hidden />
         <button
           onClick={() => setMultiArtboardView(false)}
           className={segBtn(!multiArtboardView)}
@@ -2286,6 +2419,8 @@ export const DesignCanvas: React.FC = () => {
       }}
       data-canvas-workspace
       className="flex-1 bg-workspace flex flex-col items-center justify-start overflow-auto p-4 sm:p-6 md:p-8 pt-10 sm:pt-14 md:pt-16 relative"
+      // Room for the rulers, and for the toolbar that moves down below them.
+      style={rulersShown ? { paddingLeft: RULER_SIZE + 24, paddingTop: RULER_SIZE + 66 } : undefined}
     >
       {multiArtboardView ? (
         /* Multi-size view — every artboard live & editable side by side */
@@ -2354,6 +2489,9 @@ export const DesignCanvas: React.FC = () => {
         )
       )}
     </div>
+      {!multiArtboardView && activeBoard && (
+        <CanvasRulers board={activeBoard} zoom={zoom} workspaceRef={zoomRef} getStage={getActiveStage} />
+      )}
     </div>
   );
 };

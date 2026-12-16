@@ -1,5 +1,6 @@
 import type { DesignElement } from '../../store/designStore';
 import {
+    getHideAt,
     getShowAt,
     getElementAnimationSegments,
     getKeyframeOffset,
@@ -107,7 +108,9 @@ export const buildTrackModel = (el: DesignElement, totalDuration: number): Track
     // screen from the first frame.
     // A layer with no entrance can be set to appear later (`showAt`).
     const lifeStart = Math.max(starts.length ? Math.min(...starts) : 0, enter ? 0 : getShowAt(el));
-    const lifeEnd = exit ? exit.end : totalDuration;
+    // It leaves with its exit, or at the banner end; a cut (hideAt) ends it sooner.
+    const cut = getHideAt(el);
+    const lifeEnd = cut !== null ? Math.min(exit ? exit.end : totalDuration, cut) : exit ? exit.end : totalDuration;
 
     return {
         color,

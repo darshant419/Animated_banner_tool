@@ -16,6 +16,15 @@ import { getLoopPlays } from './keyframes';
  */
 
 /**
+ * A keyframe offset for CSS: two decimals, or up to four when needed. The cut
+ * frames of a layer that appears / disappears at a set time are 1ms apart,
+ * which two decimals of a long banner would merge (83.33% for both 9.999s and
+ * 10s of 12s), turning the cut into a fade.
+ */
+export const keyframePct = (value: number): string =>
+    value.toFixed(4).replace(/(\.\d\d\d?)0+$/, '$1').replace(/(\.\d\d)0$/, '$1');
+
+/**
  * CSS timing functions approximating the GSAP eases used by the editor.
  * GSAP's power/sine/expo curves map well onto cubic-bezier; elastic and bounce
  * cannot be expressed exactly in CSS, so they fall back to the closest
@@ -200,7 +209,7 @@ export const buildElementAnimationCss = ({
     };
 
     const first = ordered[0];
-    const firstPct = ((first.time / span) * 100).toFixed(2);
+    const firstPct = keyframePct((first.time / span) * 100);
     if (firstPct !== '0.00') {
         // The element starts after the banner begins: hold its first keyframe
         // from 0% so it neither flashes its resting state nor drifts towards
@@ -209,7 +218,7 @@ export const buildElementAnimationCss = ({
         css.push('  0.00% { ' + stepCss(first) + ' }');
     }
     ordered.forEach((k) => {
-        css.push('  ' + ((k.time / span) * 100).toFixed(2) + '% { ' + stepCss(k) + ' }');
+        css.push('  ' + keyframePct((k.time / span) * 100) + '% { ' + stepCss(k) + ' }');
     });
     // Hold the element's final state through the end of the banner. When no
     // 100% step is written the browser SYNTHESISES one from the element's own
@@ -258,7 +267,7 @@ export const buildSpinAnimationCss = (opts: {
     const { id, plan } = opts;
     const span = opts.totalDuration > 0 ? opts.totalDuration : Math.max(plan.stopEnd, 0.001);
     const animationName = 'spin-' + id;
-    const pct = (t: number) => ((Math.min(t, span) / span) * 100).toFixed(2) + '%';
+    const pct = (t: number) => keyframePct((Math.min(t, span) / span) * 100) + '%';
     const deg = (d: number) => 'transform: rotate(' + Number(d.toFixed(3)) + 'deg);';
     const final = plan.degrees + plan.stopDegrees;
     const css = ['@keyframes ' + animationName + ' {'];
