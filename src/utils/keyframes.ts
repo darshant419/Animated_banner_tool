@@ -279,6 +279,59 @@ export const presetToKeyframes = (
 export const getLoopPlays = (count?: number): number =>
     typeof count === 'number' && Number.isFinite(count) && count > 0 ? Math.max(1, Math.round(count)) : 0;
 
+/**
+ * Degrees a loop pattern turns per play when it is a spin, i.e. its last frame
+ * ends a whole number of turns away from its first; otherwise 0.
+ */
+export const loopTurnPerPlay = (pattern: AnimationKeyframe[]): number => {
+    const turning = pattern.filter((f) => typeof f.rotation === 'number').sort((a, b) => a.time - b.time);
+    if (turning.length < 2) return 0;
+    const drift = (turning[turning.length - 1].rotation as number) - (turning[0].rotation as number);
+    const turns = drift / 360;
+    return Math.abs(turns) >= 1 && Math.abs(turns - Math.round(turns)) < 1e-6 ? drift : 0;
+};
+
+const POSE_KEYS = ['x', 'y', 'opacity', 'rotation', 'scaleX', 'scaleY', 'blur', 'letterSpacing'] as const;
+const samePose = (a: AnimationKeyframe, b: AnimationKeyframe) =>
+    Math.abs(a.time - b.time) < 1e-9 && POSE_KEYS.every((k) => a[k] === b[k]);
+
+/**
+ * Repeats a loop pattern every `period` seconds while `from + offset < bound`,
+ * for `plays` plays (0 = until the bound). A spin pattern carries its angle on
+ * from play to play (0→360, 360→720…) instead of starting each play from the
+ * same angle again: going from 360 back to 0 made every other stretch of the
+ * loop rewind the other way. A frame that repeats the previous one exactly
+ * (a play ending where the next begins) is dropped.
+ */
+const unrollLoop = (
+    pattern: AnimationKeyframe[],
+    period: number,
+    from: number,
+    bound: number,
+    plays: number,
+): AnimationKeyframe[] => {
+    const turn = loopTurnPerPlay(pattern);
+    const frames: AnimationKeyframe[] = [];
+    let offset = 0;
+    let played = 0;
+    while (from + offset < bound && (plays === 0 || played < plays)) {
+        const extra = turn * played;
+        pattern.forEach((f) => {
+            const next: AnimationKeyframe = {
+                ...f,
+                id: uid(),
+                time: f.time + offset,
+                ...(extra && typeof f.rotation === 'number' ? { rotation: f.rotation + extra } : {}),
+            };
+            const prev = frames[frames.length - 1];
+            if (!prev || !samePose(prev, next)) frames.push(next);
+        });
+        offset += period;
+        played++;
+    }
+    return frames;
+};
+
 /** Expands the element's additional timed animation blocks into absolute times. */
 const buildTimedBlocks = (el: DesignElement, totalDuration?: number): AnimationKeyframe[] =>
     (el.animations || [])
@@ -293,17 +346,12 @@ const buildTimedBlocks = (el: DesignElement, totalDuration?: number): AnimationK
             if (b.loop && b.duration > 0) {
                 const windowStart = b.start + (b.delay || 0);
                 const bound = totalDuration && totalDuration > windowStart ? totalDuration : windowStart + b.duration;
-                frames = [];
-                let offset = 0;
-                const plays = getLoopPlays(b.loopCount);
-                let played = 0;
-                while (windowStart + offset < bound && (plays === 0 || played++ < plays)) {
-                    pattern.forEach((f) => frames.push({ ...f, id: uid(), time: f.time + offset }));
-                    offset += b.duration;
-                }
+                frames = unrollLoop(pattern, b.duration, windowStart, bound, getLoopPlays(b.loopCount));
             }
-            // Sampled presets (Ken Burns) shaped their curve with b.ease already.
-            const easeOverride = ANIMISTA_ANIMATIONS[b.preset]?.sampled ? undefined : b.ease;
+            // Sampled presets (Ken Burns) shaped their curve with b.ease already;
+            // a spin always turns at a constant speed.
+            const def = ANIMISTA_ANIMATIONS[b.preset];
+            const easeOverride = def?.sampled || def?.linear ? undefined : b.ease;
             if (easeOverride) frames = frames.map((f) => ({ ...f, easing: easeOverride }));
             return frames;
         })
@@ -327,20 +375,13 @@ const buildLoopMainKeyframes = (el: DesignElement, totalDuration?: number): Anim
     // (loopMainFrames are shifted by mainEnd there). We generate the pattern
     // starting at 0 so it is positioned correctly regardless of whether an
     // entrance or distinct main animation precedes it.
-    const frames: AnimationKeyframe[] = [];
-    let offset = 0;
-    const plays = getLoopPlays(el.animationLoopCount);
     const bound = totalDuration && totalDuration > 0 ? totalDuration : duration * 20;
-    let played = 0;
-    while (offset < bound && (plays === 0 || played++ < plays)) {
-        pattern.forEach((f) => {
-            frames.push({ ...f, id: uid(), time: f.time + offset });
-        });
-        offset += duration;
-    }
+    const frames = unrollLoop(pattern, duration, 0, bound, getLoopPlays(el.animationLoopCount));
     // A sampled preset already shaped its curve with this easing; stamping it
-    // on every short step would restart the ease at each one.
-    const easeOverride = def?.sampled ? undefined : el.enterEasing;
+    // on every short step would restart the ease at each one. A spin always
+    // turns at a constant speed (the shared entrance easing would make every
+    // turn speed up and slow down).
+    const easeOverride = def?.sampled || def?.linear ? undefined : el.enterEasing;
     if (easeOverride) {
         frames.forEach((f) => {
             f.easing = easeOverride;

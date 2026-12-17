@@ -25,11 +25,16 @@ export interface AnimistaDef {
      * each step — it is handed to `frames` to shape the curve instead.
      */
     sampled?: boolean;
+    /**
+     * Always plays at a constant speed (a continuous spin): any easing would
+     * slow it down and speed it up again on every turn.
+     */
+    linear?: boolean;
     /** Duration (s) to start from when the preset is picked. */
     defaultDuration?: number;
     /** Plays to start from when the preset is picked (1 = once, then hold). */
     defaultPlays?: number;
-    frames: (base: ElementBaseState, duration: number, delay: number, el: DesignElement, customEasing?: string) => AnimationKeyframe[];
+    frames:(base: ElementBaseState, duration: number, delay: number, el: DesignElement, customEasing?: string) => AnimationKeyframe[];
 }
 
 let seq = 0;
@@ -131,6 +136,7 @@ interface RegisterOptions {
     defaultEasing?: string;
     loop?: boolean;
     sampled?: boolean;
+    linear?: boolean;
     defaultDuration?: number;
     defaultPlays?: number;
 }
@@ -158,14 +164,17 @@ const register = (
         type,
         description: opts.description,
         supportedDirections: opts.supportedDirections,
-        defaultEasing: opts.defaultEasing || (type === 'in' ? 'power2.out' : type === 'out' ? 'power2.in' : 'power1.inOut'),
+        defaultEasing: opts.linear
+            ? 'none'
+            : opts.defaultEasing || (type === 'in' ? 'power2.out' : type === 'out' ? 'power2.in' : 'power1.inOut'),
         loop: opts.loop ?? false,
         sampled: opts.sampled,
+        linear: opts.linear,
         defaultDuration: opts.defaultDuration,
         defaultPlays: opts.defaultPlays,
         frames: (b, d, delay, el, customEasing) => {
             const result = frames(b, d, delay, el, customEasing);
-            if (customEasing && !opts.sampled) {
+            if (customEasing && !opts.sampled && !opts.linear) {
                 return result.map((f) => ({ ...f, easing: customEasing }));
             }
             return result;
@@ -576,25 +585,38 @@ register('swing', 'Pendulum Swing', 'Emphasis & Loop', (b, d, delay) =>
         { rotation: b.rotation },
     ], 'sine.inOut'), { loop: true, type: 'loop' });
 
-register('spin', 'Continuous 360° Spin', 'Emphasis & Loop', (b, d, delay) =>
-    cycle(b, d, delay, [
-        { rotation: b.rotation },
-        { rotation: b.rotation + 360 },
-    ], 'none'), { loop: true, type: 'loop' });
+/**
+ * One full turn across the whole play, at a constant speed. (`cycle` would
+ * put the second state half-way through the play, so the layer turned in half
+ * the time and the next play rewound it the other way.) The loop unroller
+ * carries the angle on from play to play, so turns follow on seamlessly.
+ */
+const fullTurn = (b: ElementBaseState, d: number, delay: number, degrees: number): AnimationKeyframe[] => [
+    kf(delay, { ...b, easing: 'none' }),
+    kf(delay + d, { ...b, rotation: b.rotation + degrees, easing: 'none' }),
+];
+
+register('spin', 'Continuous 360° Spin', 'Emphasis & Loop', (b, d, delay) => fullTurn(b, d, delay, 360), {
+    loop: true,
+    type: 'loop',
+    linear: true,
+});
 
 // ---- DIRECTIONAL SPINS ----
 
-register('spin-cw', 'Clockwise Spin', 'Emphasis & Loop', (b, d, delay) =>
-    cycle(b, d, delay, [
-        { rotation: b.rotation },
-        { rotation: b.rotation + 360 },
-    ], 'none'), { loop: true, type: 'loop', description: 'Continuous clockwise rotation' });
+register('spin-cw', 'Clockwise Spin', 'Emphasis & Loop', (b, d, delay) => fullTurn(b, d, delay, 360), {
+    loop: true,
+    type: 'loop',
+    linear: true,
+    description: 'Continuous clockwise rotation',
+});
 
-register('spin-ccw', 'Anti-Clockwise Spin', 'Emphasis & Loop', (b, d, delay) =>
-    cycle(b, d, delay, [
-        { rotation: b.rotation },
-        { rotation: b.rotation - 360 },
-    ], 'none'), { loop: true, type: 'loop', description: 'Continuous anti-clockwise rotation' });
+register('spin-ccw', 'Anti-Clockwise Spin', 'Emphasis & Loop', (b, d, delay) => fullTurn(b, d, delay, -360), {
+    loop: true,
+    type: 'loop',
+    linear: true,
+    description: 'Continuous anti-clockwise rotation',
+});
 
 // ---- KEN BURNS & BACKGROUND LOOPS ----
 /**
