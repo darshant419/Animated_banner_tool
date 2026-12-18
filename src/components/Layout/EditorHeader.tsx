@@ -12,7 +12,6 @@ import {
     FileCode2,
     ChevronDown,
     Save,
-    FolderOpen,
     Loader2,
     Check,
     Home,
@@ -83,7 +82,8 @@ interface EditorHeaderProps {
     onChangeMode?: () => void;
     onSave: () => void;
     saveSuccess: boolean;
-    onOpenProjects: () => void;
+    /** Opens the image library (reuse pictures from every banner). */
+    onOpenImageLibrary: () => void;
     onSaveTemplate: () => void;
     templateSaved: boolean;
     onOpenCampaign: () => void;
@@ -104,7 +104,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
     onChangeMode,
     onSave,
     saveSuccess,
-    onOpenProjects,
+    onOpenImageLibrary,
     onSaveTemplate,
     templateSaved,
     onOpenCampaign,
@@ -323,7 +323,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
 
             {isXl && (
                 <>
-                    <IconButton onClick={onOpenProjects} title="Projects library"><FolderOpen size={16} /></IconButton>
+                    <IconButton onClick={onOpenImageLibrary} title="Image library — reuse pictures from your banners" data-open-image-library><ImageIcon size={16} /></IconButton>
                     <IconButton onClick={onSaveTemplate} title="Save as template" active={templateSaved}>
                         {templateSaved ? <Check size={16} className="text-[#00d4aa]" /> : <Bookmark size={16} />}
                     </IconButton>
@@ -344,7 +344,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                                 <div className="my-1 h-px bg-overlay/[0.06]" />
                             </>
                         )}
-                        <MenuItem icon={<FolderOpen size={14} />} label="Projects library" onClick={() => { onOpenProjects(); setMoreOpen(false); }} />
+                        <MenuItem icon={<ImageIcon size={14} />} label="Image library" onClick={() => { onOpenImageLibrary(); setMoreOpen(false); }} />
                         <MenuItem
                             icon={templateSaved ? <Check size={14} className="text-[#00d4aa]" /> : <Bookmark size={14} />}
                             label={templateSaved ? 'Template saved' : 'Save as template'}

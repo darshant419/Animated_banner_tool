@@ -22,7 +22,7 @@ import {
     ArrowUp, ArrowDown, ChevronsUp, ChevronsDown, Copy, Trash2,
     AlignLeft, AlignCenter, AlignRight,
     Bold, Italic, Underline, Link as LinkIcon, Sparkles, Upload, ExternalLink, RotateCcw, RotateCw,
-    Lock, LockOpen, Proportions, Crop, X, Maximize2, Minimize2, ClipboardCopy,
+    Lock, LockOpen, Proportions, Crop, X, Maximize2, Minimize2, ClipboardCopy, Replace,
     Type, Image as ImageIcon, Square, Circle, Minus, Shapes, ScrollText, SeparatorHorizontal, Video, Code2, LayoutTemplate,
 } from 'lucide-react';
 import { uploadAndSaveAsset } from '../../services/assetService';
@@ -38,6 +38,7 @@ import { changePivotKeepingBox, cornerToPivot, getBoxCorner, resizeKeepingCorner
 import { canSetStart, getExitSegment, layerEndPatch, layerStartPatch } from '../../utils/layerLifetime';
 import { buildTrackModel } from '../Timeline/trackModel';
 import { openImageCrop } from '../ImageCrop/openImageCrop';
+import { openImageLibrary } from '../ImageLibrary/events';
 import { AlignControls, MultiSelectionPanel } from './AlignControls';
 import { LoopCountControl } from '../Animation/LoopCountControl';
 import { IsiRichTextEditor } from '../Common/IsiRichTextEditor';
@@ -691,6 +692,15 @@ export const PropertiesPanel: React.FC = () => {
                             </Button>
                         )}
                     </div>
+                    <Button
+                        className="w-full"
+                        icon={<Replace size={13} />}
+                        onClick={() => openImageLibrary(el.id)}
+                        title="Swap this picture for one from the image library (keeps the layer's place, size and animations)"
+                        data-replace-from-library
+                    >
+                        Replace from library
+                    </Button>
                     {(() => {
                         const originalHeight = getOriginalRatioHeight(el);
                         if (originalHeight === null || Math.abs(originalHeight - (el.height || 0)) < 0.5) return null;

@@ -503,6 +503,8 @@ export interface DesignState {
 
     // Element Actions
     addElement: (element: DesignElement) => void;
+    /** Adds several layers at once (one undo step) and selects them. */
+    addElements: (elements: DesignElement[]) => void;
     updateElement: (id: string, updates: Partial<DesignElement>) => void;
     duplicateElement: (id: string) => void;
     selectElement: (id: string | null) => void;
@@ -1168,6 +1170,18 @@ export const useDesignStore = create<DesignState>((set, get) => ({
             selectedId: element.id,
             selectedIds: [],
         })),
+
+    addElements: (added) =>
+        set((state) => {
+            if (added.length === 0) return {};
+            return {
+                ...saveHistory(state),
+                ...withActiveElements(state, [...state.elements, ...added]),
+                selectedId: added.length === 1 ? added[0].id : null,
+                selectedIds: added.length >= 2 ? added.map((el) => el.id) : [],
+                selectedKeyframe: null,
+            };
+        }),
 
     updateElement: (id, updates) =>
         set((state) => ({

@@ -13,7 +13,8 @@ import { SidePanelSlot, PANEL_SLIDE_EASE, PANEL_SLIDE_MS } from './SidePanelSlot
 import { Timeline } from '../Timeline/Timeline';
 import { AnimationDialog, type AnimationStudioTab } from '../AnimationDialog/AnimationDialog';
 import { ImageCropHost } from '../ImageCrop/ImageCropDialog';
-import { ProjectsModal } from '../Projects/ProjectsModal';
+import { ImageLibraryModal } from '../ImageLibrary/ImageLibraryModal';
+import { OPEN_IMAGE_LIBRARY_EVENT, openImageLibrary } from '../ImageLibrary/events';
 import type { AppMode } from '../ModeSelect/ModeSelect';
 import { uploadProjectThumbnail } from '../../services/storageService';
 import { saveBannerTemplate } from '../../services/templateService';
@@ -78,7 +79,9 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
 
     const [activeTool, setActiveTool] = useState<ToolType>('select');
     const [showCampaign, setShowCampaign] = useState(false);
-    const [showProjectsModal, setShowProjectsModal] = useState(false);
+    // Image library: each opening remounts it (fresh pick); `replaceId` is the
+    // image layer its "Replace" swaps (the one selected when it opened).
+    const [imageLibrary, setImageLibrary] = useState<{ opening: number; replaceId: string | null } | null>(null);
     const [campaignSelection, setCampaignSelection] = useState<Set<string>>(new Set());
     const [isAnimationStudioOpen, setIsAnimationStudioOpen] = useState(false);
     const [animationStudioTab, setAnimationStudioTab] = useState<AnimationStudioTab>('in');
@@ -89,6 +92,18 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
     const [showTemplateDialog, setShowTemplateDialog] = useState(false);
     const [savingTemplate, setSavingTemplate] = useState(false);
     const [templateSaved, setTemplateSaved] = useState(false);
+
+    useEffect(() => {
+        const onOpen = (e: Event) => {
+            const replaceId = (e as CustomEvent<{ replaceId?: string }>).detail?.replaceId;
+            const store = useDesignStore.getState();
+            const ids = getSelectedIds(store);
+            const selectedImage = ids.length === 1 && store.elements.find((el) => el.id === ids[0])?.type === 'image' ? ids[0] : null;
+            setImageLibrary((prev) => ({ opening: (prev?.opening ?? 0) + 1, replaceId: replaceId ?? selectedImage }));
+        };
+        window.addEventListener(OPEN_IMAGE_LIBRARY_EVENT, onOpen);
+        return () => window.removeEventListener(OPEN_IMAGE_LIBRARY_EVENT, onOpen);
+    }, []);
 
     useEffect(() => {
         const handleOpenStudio = (e: Event) => {
@@ -360,7 +375,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                 onChangeMode={onChangeMode}
                 onSave={handleSaveProject}
                 saveSuccess={saveSuccess}
-                onOpenProjects={() => setShowProjectsModal(true)}
+                onOpenImageLibrary={() => openImageLibrary()}
                 onSaveTemplate={() => setShowTemplateDialog(true)}
                 templateSaved={templateSaved}
                 onOpenCampaign={() => setShowCampaign(true)}
@@ -479,11 +494,15 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                 pinTime={studioPin.time}
             />
 
-            {/* Projects Library Modal */}
-            <ProjectsModal
-                isOpen={showProjectsModal}
-                onClose={() => setShowProjectsModal(false)}
-            />
+            {/* Image library: reuse pictures from every banner */}
+            {imageLibrary && (
+                <ImageLibraryModal
+                    key={imageLibrary.opening}
+                    isOpen
+                    replaceTargetId={imageLibrary.replaceId}
+                    onClose={() => setImageLibrary(null)}
+                />
+            )}
 
             <SaveTemplateDialog
                 isOpen={showTemplateDialog}

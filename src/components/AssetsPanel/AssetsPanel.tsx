@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Search, Upload, Image as ImageIcon, Video, Film, X, Loader2, Cloud, HardDrive } from 'lucide-react';
+import { Search, Upload, Image as ImageIcon, Video, Film, X, Loader2, Cloud, HardDrive, Library } from 'lucide-react';
 import { useDesignStore } from '../../store/designStore';
 import { UploadLoadingOverlay } from '../Common/UploadLoadingOverlay';
 import {
@@ -9,13 +9,11 @@ import {
     type FirebaseAsset,
 } from '../../services/assetService';
 import { isFirebaseConfigured } from '../../services/firebase';
-import { fitMediaToCanvas, getSafeElementPosition } from '../../utils/canvasPosition';
-
-let assetIdCounter = 0;
-const nextElementId = () => `el-asset-${++assetIdCounter}`;
+import { addAssetsToCanvas } from '../ImageLibrary/placeAsset';
+import { openImageLibrary } from '../ImageLibrary/events';
 
 export const AssetsPanel: React.FC = () => {
-    const { addElement, projectId, canvasWidth, canvasHeight } = useDesignStore();
+    const projectId = useDesignStore((s) => s.projectId);
     const [search, setSearch] = useState('');
     const [assets, setAssets] = useState<FirebaseAsset[]>([]);
     const [uploadingCount, setUploadingCount] = useState(0);
@@ -80,94 +78,7 @@ export const AssetsPanel: React.FC = () => {
     };
 
     const addUploadedAsset = (asset: FirebaseAsset) => {
-        const isVideo = asset.type.startsWith('video/');
-
-        if (isVideo) {
-            const video = document.createElement('video');
-            video.src = asset.downloadUrl;
-            video.onloadedmetadata = () => {
-                const naturalWidth = video.videoWidth || 320;
-                const naturalHeight = video.videoHeight || 180;
-                const { width, height } = fitMediaToCanvas(naturalWidth, naturalHeight, canvasWidth, canvasHeight);
-                const { x, y } = getSafeElementPosition(canvasWidth, canvasHeight, {
-                    type: 'video',
-                    width,
-                    height,
-                });
-                addElement({
-                    id: nextElementId(),
-                    type: 'video',
-                    x,
-                    y,
-                    width,
-                    height,
-                    naturalWidth,
-                    naturalHeight,
-                    src: asset.downloadUrl,
-                    name: asset.name,
-                });
-            };
-            video.onerror = () => {
-                const { x, y } = getSafeElementPosition(canvasWidth, canvasHeight, {
-                    type: 'video',
-                    width: 320,
-                    height: 180,
-                });
-                addElement({
-                    id: nextElementId(),
-                    type: 'video',
-                    x,
-                    y,
-                    width: 320,
-                    height: 180,
-                    src: asset.downloadUrl,
-                    name: asset.name,
-                });
-            };
-            return;
-        }
-
-        const img = new Image();
-        img.onload = () => {
-            const naturalWidth = img.naturalWidth || img.width || 200;
-            const naturalHeight = img.naturalHeight || img.height || 150;
-            const { width, height } = fitMediaToCanvas(naturalWidth, naturalHeight, canvasWidth, canvasHeight);
-            const { x, y } = getSafeElementPosition(canvasWidth, canvasHeight, {
-                type: 'image',
-                width,
-                height,
-            });
-            addElement({
-                id: nextElementId(),
-                type: 'image',
-                x,
-                y,
-                width,
-                height,
-                naturalWidth,
-                naturalHeight,
-                src: asset.downloadUrl,
-                name: asset.name,
-            });
-        };
-        img.onerror = () => {
-            const { x, y } = getSafeElementPosition(canvasWidth, canvasHeight, {
-                type: 'image',
-                width: 200,
-                height: 150,
-            });
-            addElement({
-                id: nextElementId(),
-                type: 'image',
-                x,
-                y,
-                width: 200,
-                height: 150,
-                src: asset.downloadUrl,
-                name: asset.name,
-            });
-        };
-        img.src = asset.downloadUrl;
+        void addAssetsToCanvas([asset]);
     };
 
     const filteredUploads = assets.filter((a) =>
@@ -241,9 +152,20 @@ export const AssetsPanel: React.FC = () => {
                 </div>
 
                 <div className="mt-2 text-[11px] text-gray-500 flex justify-between items-center">
-                    <span>{assets.length} file{assets.length !== 1 ? 's' : ''} available</span>
+                    <span>{assets.length} file{assets.length !== 1 ? 's' : ''} in this banner</span>
                     {isCloud && <span className="text-blue-400/80 text-[10px]">Cloud Synced</span>}
                 </div>
+
+                <button
+                    type="button"
+                    onClick={() => openImageLibrary()}
+                    data-assets-open-library
+                    className="mt-3 w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium bg-ui-800 border border-ui-700 text-gray-200 hover:border-red-500/50 hover:text-gray-50 transition-colors"
+                    title="Reuse pictures uploaded for your other banners"
+                >
+                    <Library size={13} />
+                    Browse all images (image library)
+                </button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4">
@@ -251,7 +173,7 @@ export const AssetsPanel: React.FC = () => {
                     <div className="text-center py-12 text-gray-500">
                         <Upload size={48} className="mx-auto mb-3 opacity-30" />
                         <p className="text-sm font-medium">No assets uploaded yet</p>
-                        <p className="text-[11px] mt-1">Click Upload to add images, videos, or GIFs</p>
+                        <p className="text-[11px] mt-1">Click Upload to add images, videos, or GIFs — or reuse one from the image library</p>
                         <p className="text-[10px] mt-2 opacity-60">Supported: PNG, JPG, WebP, GIF, MP4, WebM</p>
                     </div>
                 ) : (
