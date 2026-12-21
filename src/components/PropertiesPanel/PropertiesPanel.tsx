@@ -33,6 +33,7 @@ import { ImageEffectsSection } from './ImageEffectsSection';
 import { DEFAULT_TEXT_SHADOW, TEXT_SHADOW_PRESETS, getOriginalRatioHeight, isAspectRatioLocked, resizeElementBox } from '../../utils/imageEffects';
 import { ShadowControls } from './ShadowControls';
 import { SpinControls } from './SpinControls';
+import { LayerNameField } from './LayerNameField';
 import { applyCrop, isCropped } from '../../utils/imageCrop';
 import { changePivotKeepingBox, cornerToPivot, getBoxCorner, resizeKeepingCorner } from '../../utils/boxPosition';
 import { canSetStart, getExitSegment, layerEndPatch, layerStartPatch } from '../../utils/layerLifetime';
@@ -1511,27 +1512,27 @@ export const PropertiesPanel: React.FC = () => {
     return (
         <aside data-properties-panel className="w-72 sm:w-80 bg-ui-850 border-l border-ui-600 flex flex-col min-h-0 z-10">
             <header className="shrink-0 border-b border-ui-700/70">
-                <div className="flex items-center gap-2.5 px-4 pt-3.5 pb-1">
-                    <span className="w-8 h-8 rounded-lg bg-overlay/[0.06] text-gray-300 flex items-center justify-center shrink-0" title={info.label}>
+                {/* The name gets the panel's full width (wrapping onto more
+                    lines when long); the layer actions sit under it. */}
+                <div className="flex items-start gap-2.5 px-4 pt-3.5 pb-1">
+                    <span className="mt-0.5 w-8 h-8 rounded-lg bg-overlay/[0.06] text-gray-300 flex items-center justify-center shrink-0" title={info.label}>
                         {info.icon}
                     </span>
                     <div className="flex-1 min-w-0">
-                        <input
-                            type="text"
+                        <LayerNameField
                             value={el.name || ''}
                             placeholder={defaultName}
-                            onChange={(e) => handleChange('name', e.target.value || undefined)}
-                            title="Rename this layer — the name shows in the Layers panel and Timeline"
-                            aria-label="Layer name"
-                            className="w-full h-7 -ml-1.5 px-1.5 rounded-md bg-transparent text-[13px] font-semibold text-gray-50 placeholder:text-gray-300 hover:bg-overlay/[0.05] focus:bg-ui-800 focus:outline-none focus:ring-2 focus:ring-red-500/30 transition"
+                            onChange={(name) => handleChange('name', name)}
                         />
-                        <p className="text-[11px] text-gray-500 tabular-nums truncate">
-                            {info.label} · {Math.round(el.width || 0)} × {Math.round(el.height || 0)}
-                        </p>
+                        <div className="flex items-center gap-1">
+                            <p className="flex-1 min-w-0 text-[11px] text-gray-500 tabular-nums truncate">
+                                {info.label} · {Math.round(el.width || 0)} × {Math.round(el.height || 0)}
+                            </p>
+                            <IconButton onClick={() => copyElements([el.id])} title="Copy layer with its animations (Ctrl + C) — paste into any size or banner (Ctrl + V)"><ClipboardCopy size={15} /></IconButton>
+                            <IconButton onClick={() => duplicateElement(el.id)} title="Duplicate (Ctrl + D)"><Copy size={15} /></IconButton>
+                            <IconButton onClick={() => removeElement(el.id)} title="Delete (Del)"><Trash2 size={15} /></IconButton>
+                        </div>
                     </div>
-                    <IconButton onClick={() => copyElements([el.id])} title="Copy layer with its animations (Ctrl + C) — paste into any size or banner (Ctrl + V)"><ClipboardCopy size={15} /></IconButton>
-                    <IconButton onClick={() => duplicateElement(el.id)} title="Duplicate (Ctrl + D)"><Copy size={15} /></IconButton>
-                    <IconButton onClick={() => removeElement(el.id)} title="Delete (Del)"><Trash2 size={15} /></IconButton>
                 </div>
                 <PanelTabs<Tab>
                     value={tab}

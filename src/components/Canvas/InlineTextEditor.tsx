@@ -7,8 +7,21 @@ import { getElementTransformOffset } from '../../utils/keyframes';
 import { MARKER_COLOR_PROPERTY, escapeHtml, sanitizeRichText } from '../../utils/richText';
 import { getTextShadowCss } from '../../utils/imageEffects';
 
+/** Where the text is drawn on the canvas when editing starts (banner px). */
+export interface TextEditPose {
+  x: number;
+  y: number;
+  offsetX: number;
+  offsetY: number;
+  rotation: number;
+  scaleX: number;
+  scaleY: number;
+}
+
 interface InlineTextEditorProps {
   element: DesignElement;
+  /** The Konva node's pose; without it the layer's own x/y/rotation/scale. */
+  pose?: TextEditPose;
   canvasOffset: { left: number; top: number };
   canvasWidth: number;
   canvasHeight: number;
@@ -334,6 +347,7 @@ function NumberField({ label, caption, icon, title, value, placeholder, min, max
 
 export function InlineTextEditor({
   element,
+  pose,
   canvasOffset,
   canvasWidth,
   canvasHeight,
@@ -730,22 +744,22 @@ export function InlineTextEditor({
 
   const initialHtml = element.richText || escapeHtml(element.text || '');
   const safeInitialHtml = useMemo(() => ({ __html: sanitizeRichText(initialHtml) }), [initialHtml]);
-  const { offsetX, offsetY } = getElementTransformOffset(element);
-
-  // Keep the editor in banner coordinates; its fixed host applies canvas zoom.
-  // Clamp against the canvas bounds (not the element size) so the editor stays
-  // aligned with the element it is editing instead of snapping near the origin.
-  const editorScreenLeft = useMemo(() => {
-    const width = element.width || 300;
-    const raw = element.x - offsetX;
-    return Math.max(0, Math.min(raw, Math.max(0, canvasWidth - width)));
-  }, [canvasWidth, element.width, element.x, offsetX]);
-
-  const editorScreenTop = useMemo(() => {
-    const height = element.height || 60;
-    const raw = element.y - offsetY;
-    return Math.max(0, Math.min(raw, Math.max(0, canvasHeight - height)));
-  }, [canvasHeight, element.height, element.y, offsetY]);
+  // Keep the editor in banner coordinates (its fixed host applies the canvas
+  // zoom) and exactly on the text as drawn: same top-left, same pivot, same
+  // rotation and scale. Never clamped into the banner: a text hanging past
+  // its edge is edited where it is, not beside it.
+  const base = getElementTransformOffset(element);
+  const box = pose ?? {
+    x: element.x,
+    y: element.y,
+    offsetX: base.offsetX,
+    offsetY: base.offsetY,
+    rotation: element.rotation || 0,
+    scaleX: element.scaleX || 1,
+    scaleY: element.scaleY || 1,
+  };
+  const editorScreenLeft = box.x - box.offsetX;
+  const editorScreenTop = box.y - box.offsetY;
 
   return createPortal(
     <>
@@ -945,8 +959,8 @@ export function InlineTextEditor({
             top: editorScreenTop,
             width: element.width || 300,
             height: element.height || 60,
-            transform: `rotate(${element.rotation || 0}deg) scale(${element.scaleX || 1}, ${element.scaleY || 1})`,
-            transformOrigin: element.transformOrigin || '50% 50%',
+            transform: `rotate(${box.rotation}deg) scale(${box.scaleX}, ${box.scaleY})`,
+            transformOrigin: `${box.offsetX}px ${box.offsetY}px`,
             boxSizing: 'border-box',
             // Transparent, no padding or border: the text sits exactly where
             // it is drawn on the canvas. The outline marks the box without

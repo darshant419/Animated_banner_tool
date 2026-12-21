@@ -46,6 +46,16 @@ export interface AnimationKeyframe {
     letterSpacing?: number;
     /** CSS blur radius in pixels (The Brief's 5th keyframe action) */
     blur?: number;
+    /**
+     * Animated cast shadow (the Shadow Drop / Shadow Pop presets): a black
+     * drop shadow `castX`/`castY` px away, `castBlur` px soft, `castAlpha`
+     * (0-1) strong. While it shows it stands in for the layer's own shadow.
+     * A frame that leaves these unset keeps the previous frame's shadow.
+     */
+    castX?: number;
+    castY?: number;
+    castBlur?: number;
+    castAlpha?: number;
     /** GSAP ease id, e.g. "power2.out" */
     easing: string;
 }
@@ -504,6 +514,7 @@ export interface DesignState {
     // Element Actions
     addElement: (element: DesignElement) => void;
     /** Adds several layers at once (one undo step) and selects them. */
+    /** Adds several layers in one undo step and selects the top one. */
     addElements: (elements: DesignElement[]) => void;
     updateElement: (id: string, updates: Partial<DesignElement>) => void;
     duplicateElement: (id: string) => void;
@@ -1177,8 +1188,11 @@ export const useDesignStore = create<DesignState>((set, get) => ({
             return {
                 ...saveHistory(state),
                 ...withActiveElements(state, [...state.elements, ...added]),
-                selectedId: added.length === 1 ? added[0].id : null,
-                selectedIds: added.length >= 2 ? added.map((el) => el.id) : [],
+                // Only the top new layer is selected: a multi-selection would
+                // make the next drag on any of them move all of them (e.g. a
+                // CTA dragging its background along).
+                selectedId: added[added.length - 1].id,
+                selectedIds: [],
                 selectedKeyframe: null,
             };
         }),

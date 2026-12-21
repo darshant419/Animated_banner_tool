@@ -53,11 +53,18 @@ const layerFor = (asset: FirebaseAsset, natural: { width: number; height: number
     };
 };
 
-/** Adds library files to the active size as new layers (one undo step) and selects them. */
+/**
+ * Adds library files to the active size as new layers (one undo step) and
+ * selects the top one. Bigger pictures go underneath, so a full-size
+ * background added with a button never covers the button.
+ */
 export const addAssetsToCanvas = async (assets: FirebaseAsset[]): Promise<void> => {
     if (assets.length === 0) return;
     const sizes = await Promise.all(assets.map(loadMediaSize));
-    useDesignStore.getState().addElements(assets.map((asset, i) => layerFor(asset, sizes[i], i)));
+    const layers = assets.map((asset, i) => layerFor(asset, sizes[i], i));
+    const area = (el: DesignElement) => (el.width || 0) * (el.height || 0);
+    // Stable sort: equal sizes keep the order they were picked in.
+    useDesignStore.getState().addElements([...layers].sort((a, b) => area(b) - area(a)));
 };
 
 /** Shows a library image in an existing image layer instead of its current picture. */

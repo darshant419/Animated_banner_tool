@@ -10,7 +10,7 @@ import { toCanvas as htmlToCanvas } from 'html-to-image';
 
 import { ISIScroll } from './ISIScroll';
 import { ISIOverlay } from './ISIOverlay';
-import { InlineTextEditor } from './InlineTextEditor';
+import { InlineTextEditor, type TextEditPose } from './InlineTextEditor';
 import { buildMasterTimeline, registerMasterSeeker, unregisterMasterSeeker } from './AnimationHelpers';
 import { ShapePath } from './ShapePath';
 import { getDesignPose, getElementBaseState, getElementPoseAt, getElementTransformOffset, getKeyframeOffset, samplePoseAt } from '../../utils/keyframes';
@@ -860,7 +860,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     master.seek(t, false);
   }, []);
   const [guides, setGuides] = useState<{ x?: number, y?: number }[]>([]);
-  const [editingText, setEditingText] = useState<{ id: string } | null>(null);
+  const [editingText, setEditingText] = useState<{ id: string; pose?: TextEditPose } | null>(null);
   const [editingISI, setEditingISI] = useState<{ id: string; header: string; html: string } | null>(null);
 
   const elements = board.elements;
@@ -978,6 +978,9 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     overlay.style.top = `${node.y() - offsetY}px`;
     overlay.style.opacity = String(node.opacity());
     overlay.style.transform = `rotate(${node.rotation()}deg) scale(${node.scaleX()}, ${node.scaleY()})`;
+    // Animated cast shadow (Shadow Drop / Pop): the Konva text is invisible
+    // under the overlay, so the overlay casts it.
+    overlay.style.filter = String(node.getAttr('castShadow') || '');
   }, []);
 
   // Letter/word text effects (TextAnimationLayer) are seeked from the same
@@ -1091,11 +1094,14 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
 
   // Measure the canvas container position on screen so the inline text
   // editor (portaled to document.body) can position itself relative to
-  // the canvas instead of the document origin. Re-measure on scroll/resize so
-  // the editor keeps tracking the canvas when the workspace scrolls.
+  // the canvas instead of the document origin. Measured when editing starts
+  // (a side panel may have moved the banner since) and kept in step while it
+  // is open: window scroll/resize, and the workspace resizing when a panel
+  // opens or closes.
+  const editingTextId = editingText?.id;
   useLayoutEffect(() => {
     const container = canvasContainerRef.current;
-    if (!container) return;
+    if (!container || !editingTextId) return;
     const measure = () => {
       const rect = container.getBoundingClientRect();
       const left = rect.left + container.clientLeft;
@@ -1105,11 +1111,15 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     measure();
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
+    const workspace = container.closest<HTMLElement>('[data-canvas-workspace]');
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    if (workspace) observer?.observe(workspace);
     return () => {
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
+      observer?.disconnect();
     };
-  }, [board.width, board.height, zoom]);
+  }, [board.width, board.height, zoom, editingTextId]);
 
   // Pasteboard margins (screen px): the gap between the banner and each edge of
   // the scrolling workspace. The stage grows into exactly that space, so it
@@ -1765,7 +1775,21 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
     if (!isActive || isPlaying) return;
     const el = elements.find((e) => e.id === id);
     if (!el || el.locked) return;
-    setEditingText({ id });
+    // The editor sits on the text exactly as it is drawn right now (a
+    // keyframe pose at the playhead can differ from the layer's own x/y).
+    const node = nodeRefs.current.get(id);
+    const pose: TextEditPose | undefined = node
+      ? {
+          x: node.x(),
+          y: node.y(),
+          offsetX: node.offsetX(),
+          offsetY: node.offsetY(),
+          rotation: node.rotation(),
+          scaleX: node.scaleX(),
+          scaleY: node.scaleY(),
+        }
+      : undefined;
+    setEditingText({ id, pose });
   }, [isActive, isPlaying, elements]);
 
   // On-canvas ISI editor (double-click the ISI tray).
@@ -2120,6 +2144,7 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
       {editingElement && (
         <InlineTextEditor
           element={editingElement}
+          pose={editingText?.pose}
           canvasOffset={canvasOffset}
           canvasWidth={board.width}
           canvasHeight={board.height}
@@ -2476,7 +2501,9 @@ export const DesignCanvas: React.FC = () => {
       ) : (
         /* Focused single-size view */
         activeBoard && (
-          <div className="m-auto">
+          // Keyed by size: switching sizes fades the new banner in (opacity
+          // only, so rulers and on-canvas editors measure it correctly).
+          <div key={activeBoard.id} className="m-auto board-fade-in">
             <BoardStage
               key={activeBoard.id}
               board={activeBoard}

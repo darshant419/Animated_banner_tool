@@ -331,3 +331,15 @@ label:has(input[type='radio']) {
 .pp-range:focus-visible::-webkit-slider-thumb {
   box-shadow: 0 0 0 4px rgb(239 68 68 / 0.25);
 }
+
+/* Switching banner size: the new size fades in instead of popping. */
+@keyframes board-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.board-fade-in {
+  animation: board-fade-in 220ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-fade-in { animation: none; }
+}

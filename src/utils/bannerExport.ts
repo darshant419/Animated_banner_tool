@@ -3,6 +3,7 @@ import { CLICK_TAG_NAMES, STANDARD_CLICK_TAG_NAMES } from '../store/designStore'
 import type { ClickTagName, DesignElement, LinkClickTag, LinkTarget } from '../store/designStore';
 import type { ElementBaseState, SpinPlan } from './keyframes';
 import { getLoopPlays } from './keyframes';
+import { NO_CAST, castAfter, castShadowCss, hasCast, type CastShadow } from './castShadow';
 
 /**
  * Pure string builders for the exported HTML banner package
@@ -180,6 +181,19 @@ export const buildElementAnimationCss = ({
     const skipScaleY = isAlways(valueAt((f) => f.scaleY, base.scaleY), 1);
     const skipBlur = isAlways(valueAt((f) => f.blur, base.blur), 0);
 
+    // Animated cast shadow (Shadow Drop / Pop): each step carries the shadow
+    // as it stands there (channels a frame leaves unset hold their value), as
+    // a drop-shadow() after any blur, in every step so it tweens smoothly.
+    const withCast = hasCast(frames);
+    const castAt = new Map<AnimationKeyframe, CastShadow>();
+    if (withCast) {
+        let running = NO_CAST;
+        ordered.forEach((f) => {
+            running = castAfter(running, f);
+            castAt.set(f, running);
+        });
+    }
+
     const stepCss = (k: AnimationKeyframe): string => {
         const parts: string[] = [];
         const opacity = k.opacity !== undefined ? k.opacity : base.opacity;
@@ -194,7 +208,12 @@ export const buildElementAnimationCss = ({
         parts.push('transform: ' + transformStr + ';');
 
         if (k.letterSpacing !== undefined) parts.push('letter-spacing: ' + k.letterSpacing + 'px;');
-        if (k.blur !== undefined && !skipBlur) {
+        if (withCast) {
+            const blur = k.blur ?? base.blur;
+            const own = filterForBlur ? filterForBlur(skipBlur ? 0 : blur) : skipBlur ? '' : 'blur(' + blur + 'px)';
+            const filter = [own === 'none' ? '' : own, castShadowCss(castAt.get(k) ?? NO_CAST, true)].filter(Boolean).join(' ');
+            parts.push('filter: ' + filter + ';');
+        } else if (k.blur !== undefined && !skipBlur) {
             const filter = filterForBlur ? filterForBlur(k.blur) || 'none' : 'blur(' + k.blur + 'px)';
             parts.push('filter: ' + filter + ';');
         }

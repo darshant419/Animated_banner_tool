@@ -27,6 +27,7 @@ import { useDesignStore, getArtboardPresets } from '../../store/designStore';
 import type { AppMode } from '../ModeSelect/ModeSelect';
 import { navigate } from '../../router/hashRouter';
 import { ThemeToggle } from '../../theme/ThemeToggle';
+import { SizeTabs } from './SizeTabs';
 import { useMediaQuery, BREAKPOINTS } from '../../hooks/useMediaQuery';
 
 /** Closes a popover when clicking outside it or pressing Escape. */
@@ -217,8 +218,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
                         value={projectName}
                         onChange={(e) => setProjectName(e.target.value)}
                         placeholder="Untitled Banner"
-                        className="w-[104px] sm:w-[150px] xl:w-[190px] bg-transparent hover:bg-overlay/[0.04] focus:bg-overlay/[0.06] rounded-md px-2 py-0.5 text-[13px] font-semibold text-gray-50 placeholder-ui-400 focus:outline-none focus:ring-1 focus:ring-[#00d4aa]/50 truncate transition"
-                        title="Rename banner"
+                        className="[field-sizing:content] min-w-[104px] max-w-[160px] sm:max-w-[260px] xl:max-w-[360px] bg-transparent hover:bg-overlay/[0.04] focus:bg-overlay/[0.06] rounded-md px-2 py-0.5 text-[13px] font-semibold text-gray-50 placeholder-ui-400 focus:outline-none focus:ring-1 focus:ring-[#00d4aa]/50 truncate transition"
+                        title={projectName ? `Rename banner: ${projectName}` : 'Rename banner'}
                     />
                     {isSm && (
                         <div
@@ -248,23 +249,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
             <div className="flex-1 min-w-0 flex justify-center">
                 {isLg ? (
                     <div className="flex items-center gap-1 min-w-0 max-w-full p-1 rounded-xl bg-overlay/[0.03] border border-overlay/[0.06]">
-                        <div className="flex items-center gap-0.5 min-w-0 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
-                            {artboards.map((ab) => {
-                                const active = activeArtboardId === ab.id;
-                                return (
-                                    <button
-                                        key={ab.id}
-                                        onClick={() => setActiveArtboard(ab.id)}
-                                        className={`h-7 shrink-0 px-2.5 rounded-lg text-[11.5px] font-medium tabular-nums transition ${active
-                                            ? 'bg-red-600 text-white shadow-[0_2px_10px_rgba(220,38,38,0.25)]'
-                                            : 'text-ui-300 hover:text-gray-50 hover:bg-overlay/[0.06]'}`}
-                                        title={`${ab.label} — ${ab.width}×${ab.height}`}
-                                    >
-                                        {ab.width}×{ab.height}
-                                    </button>
-                                );
-                            })}
-                        </div>
+                        <SizeTabs artboards={artboards} activeId={activeArtboardId} onSelect={setActiveArtboard} />
                         <div className="relative shrink-0" ref={addRef}>
                             <IconButton onClick={() => setAddOpen((v) => !v)} active={addOpen} title="Add banner size" className="!h-7 !w-7">
                                 <Plus size={14} />

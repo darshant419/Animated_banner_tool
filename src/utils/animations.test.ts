@@ -34,8 +34,10 @@ describe('animation catalog synchronization', () => {
         const studioIds = getPresetsForTab('loop').map((preset) => preset.id);
 
         expect(studioIds.length).toBeGreaterThan(0);
-        // The reported bug: `spin` was registered but never surfaced with controls.
-        expect(studioIds).toContain('spin');
+        // The reported bug: spinning was registered but never surfaced with
+        // controls. (Plain `spin` is the same turn as `spin-cw`, which is offered.)
+        expect(studioIds).toContain('spin-cw');
+        expect(studioIds).toContain('spin-ccw');
         expect(new Set(panelIds)).toEqual(new Set(studioIds));
     });
 

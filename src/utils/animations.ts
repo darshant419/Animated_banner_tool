@@ -1,6 +1,7 @@
 import gsap from 'gsap';
 import type { AnimationKeyframe, DesignElement } from '../store/designStore';
 import type { ElementBaseState } from './keyframes';
+import { parseTransformOrigin } from './transformOrigin';
 
 /**
  * Modern Animation Studio Catalog inspired by TheBrief AI AdStudio & Animista.
@@ -34,6 +35,12 @@ export interface AnimistaDef {
     defaultDuration?: number;
     /** Plays to start from when the preset is picked (1 = once, then hold). */
     defaultPlays?: number;
+    /**
+     * Kept only so banners that already use it still play; not offered in the
+     * pickers (a duplicate of another preset, or one that cannot do what its
+     * name says).
+     */
+    hidden?: boolean;
     frames:(base: ElementBaseState, duration: number, delay: number, el: DesignElement, customEasing?: string) => AnimationKeyframe[];
 }
 
@@ -139,6 +146,7 @@ interface RegisterOptions {
     linear?: boolean;
     defaultDuration?: number;
     defaultPlays?: number;
+    hidden?: boolean;
 }
 
 const register = (
@@ -172,6 +180,7 @@ const register = (
         linear: opts.linear,
         defaultDuration: opts.defaultDuration,
         defaultPlays: opts.defaultPlays,
+        hidden: opts.hidden,
         frames: (b, d, delay, el, customEasing) => {
             const result = frames(b, d, delay, el, customEasing);
             if (customEasing && !opts.sampled && !opts.linear) {
@@ -187,22 +196,36 @@ const register = (
 // ===========================================================================
 
 // ---- FADE IN ----
-const FADE_DIRS: Record<string, [number, number]> = {
+// Where the layer fades in FROM: "Top Right" comes from the top right.
+// "Up" / "Down" name the motion (from below / from above); Top / Bottom
+// (the same moves, named like every other direction) are what the pickers
+// and the direction pad offer.
+const FADE_IN_FROM: Record<string, [number, number]> = {
     'fade-in': [0, 0],
+    'fade-in-top': [0, -PX],
+    'fade-in-bottom': [0, PX],
     'fade-in-up': [0, PX],
     'fade-in-down': [0, -PX],
     'fade-in-left': [-PX, 0],
     'fade-in-right': [PX, 0],
-    'fade-in-top-right': [-PX, PX],
-    'fade-in-top-left': [PX, PX],
-    'fade-in-bottom-right': [-PX, -PX],
-    'fade-in-bottom-left': [PX, -PX],
+    'fade-in-top-right': [PX, -PX],
+    'fade-in-top-left': [-PX, -PX],
+    'fade-in-bottom-right': [PX, PX],
+    'fade-in-bottom-left': [-PX, PX],
 };
-Object.entries(FADE_DIRS).forEach(([id, [dx, dy]]) => {
-    const label = id.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-    register(id, label, 'Fade', (b, d, delay) => enterFrom(b, d, delay, { opacity: 0, x: b.x + dx, y: b.y + dy }), {
+const FADE_ALIASES = new Set(['fade-in-up', 'fade-in-down', 'fade-out-up', 'fade-out-down']);
+const titleCase = (id: string) => id.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+/** Direction codes spelled out for labels ("tl" -> "Top Left"). */
+const DIR_NAME: Record<string, string> = {
+    center: 'Center', top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right',
+    tl: 'Top Left', tr: 'Top Right', bl: 'Bottom Left', br: 'Bottom Right',
+};
+const dirName = (dir: string) => DIR_NAME[dir] ?? titleCase(dir);
+Object.entries(FADE_IN_FROM).forEach(([id, [dx, dy]]) => {
+    register(id, titleCase(id), 'Fade', (b, d, delay) => enterFrom(b, d, delay, { opacity: 0, x: b.x + dx, y: b.y + dy }), {
         type: 'in',
         description: 'Smooth opacity reveal with subtle directional translation',
+        hidden: FADE_ALIASES.has(id),
     });
 });
 
@@ -218,27 +241,36 @@ const SLIDE_DIRS: Record<string, [number, number]> = {
     br: [PX, PX],
 };
 Object.entries(SLIDE_DIRS).forEach(([dir, [dx, dy]]) => {
-    const label = `Slide In ${dir.toUpperCase()}`;
+    const label = `Slide In ${dirName(dir)}`;
     register(`slide-in-${dir}`, label, 'Slide', (b, d, delay) =>
         enterFrom(b, d, delay, { x: b.x + dx, y: b.y + dy, opacity: 0 }, { easing: 'power3.out' }), {
         type: 'in',
         description: `Direct slide entrance from the ${dir}`,
     });
-    register(`slide-in-blurred-${dir}`, `Slide In Blurred ${dir.toUpperCase()}`, 'Slide', (b, d, delay) =>
+    register(`slide-in-blurred-${dir}`, `Slide In Blurred ${dirName(dir)}`, 'Slide', (b, d, delay) =>
         enterFrom(b, d, delay, { x: b.x + dx, y: b.y + dy, opacity: 0, blur: 8 }, { mid: { scaleX: 0.95, scaleY: 0.95, blur: 2 } }), {
         type: 'in',
         description: `Cinematic motion blur slide from the ${dir}`,
     });
 });
+// Forward: from far away towards the viewer (small -> full size); backward:
+// from in front of the screen back into place (large -> full size). Depth
+// only, no sideways move (Animista slide-in-fwd / slide-in-bck).
 register('slide-in-blurred-forward', 'Slide In Forward', 'Slide', (b, d, delay) =>
-    enterFrom(b, d, delay, { x: b.x - PX, opacity: 0, scaleX: 0.7, scaleY: 0.7 }), { type: 'in' });
+    enterFrom(b, d, delay, { opacity: 0, scaleX: b.scaleX * 0.3, scaleY: b.scaleY * 0.3, blur: 6 }, { extraEnd: { blur: 0 }, easing: 'power3.out' }), {
+    type: 'in',
+    description: 'Comes towards you from far away',
+});
 register('slide-in-blurred-backward', 'Slide In Backward', 'Slide', (b, d, delay) =>
-    enterFrom(b, d, delay, { x: b.x + PX, opacity: 0, scaleX: 1.3, scaleY: 1.3 }), { type: 'in' });
+    enterFrom(b, d, delay, { opacity: 0, scaleX: b.scaleX * 2, scaleY: b.scaleY * 2, blur: 6 }, { extraEnd: { blur: 0 }, easing: 'power3.out' }), {
+    type: 'in',
+    description: 'Comes back into place from in front of the screen',
+});
 
 // ---- SCALE IN & POP ----
 Object.entries(DIRS).forEach(([dir, [dx, dy]]) => {
     const key = dir === 'center' ? 'scale-in-center' : `scale-in-${dir}`;
-    const label = dir === 'center' ? 'Pop In (Center)' : `Scale In ${dir.toUpperCase()}`;
+    const label = dir === 'center' ? 'Pop In (Center)' : `Scale In ${dirName(dir)}`;
     register(key, label, 'Scale & Zoom', (b, d, delay) =>
         enterFrom(b, d, delay, { scaleX: 0, scaleY: 0, opacity: 0, x: b.x + dx, y: b.y + dy }, {
             mid: { scaleX: 1.12, scaleY: 1.12 },
@@ -264,9 +296,11 @@ const FLIP_DIRS: Record<string, [number, number]> = {
     register(`flip-in-hor-${pos}`, `3D Flip In Horizontal (${pos})`, 'Flip & 3D', (b, d, delay) =>
         enterFrom(b, d, delay, { scaleY: 0.05, opacity: 0, y: b.y + dy }, { mid: { scaleY: 1.1 } }), { type: 'in' });
 });
+// Forward flips in from further away (smaller), backward from closer (larger).
 ['fwd', 'bck'].forEach((dir) => {
+    const depth = dir === 'fwd' ? 0.7 : 1.3;
     register(`flip-in-hor-${dir}`, `3D Flip Horizontal (${dir})`, 'Flip & 3D', (b, d, delay) =>
-        enterFrom(b, d, delay, { scaleY: 0.05, opacity: 0 }, { mid: { scaleY: 1.1 } }), { type: 'in' });
+        enterFrom(b, d, delay, { scaleX: b.scaleX * depth, scaleY: b.scaleY * 0.05, opacity: 0 }, { mid: { scaleX: b.scaleX, scaleY: b.scaleY * 1.1 } }), { type: 'in' });
 });
 ['top', 'bottom', 'right', 'left'].forEach((pos) => {
     const offsets: Record<string, [number, number]> = { top: [0, -40], bottom: [0, 40], right: [40, 0], left: [-40, 0] };
@@ -275,8 +309,9 @@ const FLIP_DIRS: Record<string, [number, number]> = {
         enterFrom(b, d, delay, { scaleX: 0.05, opacity: 0, x: b.x + dx, y: b.y + dy }, { mid: { scaleX: 1.1 } }), { type: 'in' });
 });
 ['fwd', 'bck'].forEach((dir) => {
+    const depth = dir === 'fwd' ? 0.7 : 1.3;
     register(`flip-in-ver-${dir}`, `3D Flip Vertical (${dir})`, 'Flip & 3D', (b, d, delay) =>
-        enterFrom(b, d, delay, { scaleX: 0.05, opacity: 0 }, { mid: { scaleX: 1.1 } }), { type: 'in' });
+        enterFrom(b, d, delay, { scaleX: b.scaleX * 0.05, scaleY: b.scaleY * depth, opacity: 0 }, { mid: { scaleX: b.scaleX * 1.1, scaleY: b.scaleY } }), { type: 'in' });
 });
 Object.entries(FLIP_DIRS).forEach(([dir, [dx, dy]]) => {
     register(`flip-in-diag-1-${dir}`, `3D Flip Diagonal 1 (${dir})`, 'Flip & 3D', (b, d, delay) =>
@@ -288,7 +323,7 @@ Object.entries(FLIP_DIRS).forEach(([dir, [dx, dy]]) => {
 // ---- ROTATE & ROLL IN ----
 Object.entries(DIRS).forEach(([dir, [dx, dy]]) => {
     const key = dir === 'center' ? 'rotate-in-center' : `rotate-in-${dir}`;
-    register(key, `Rotate In ${dir.toUpperCase()}`, 'Rotate & Roll', (b, d, delay) =>
+    register(key, `Rotate In ${dirName(dir)}`, 'Rotate & Roll', (b, d, delay) =>
         enterFrom(b, d, delay, { rotation: b.rotation - 180, scaleX: 0.2, scaleY: 0.2, opacity: 0, x: b.x + dx, y: b.y + dy }, { easing: 'power2.out' }), { type: 'in' });
 });
 register('roll-in-left', 'Roll In (Left)', 'Rotate & Roll', (b, d, delay) =>
@@ -296,9 +331,9 @@ register('roll-in-left', 'Roll In (Left)', 'Rotate & Roll', (b, d, delay) =>
 register('roll-in-right', 'Roll In (Right)', 'Rotate & Roll', (b, d, delay) =>
     enterFrom(b, d, delay, { x: b.x + PX, rotation: b.rotation + 360, opacity: 0 }), { type: 'in' });
 register('roll-in-blurred-left', 'Roll In Blurred (Left)', 'Rotate & Roll', (b, d, delay) =>
-    enterFrom(b, d, delay, { x: b.x - PX, rotation: b.rotation - 360, opacity: 0 }, { mid: { scaleX: 0.9, scaleY: 0.9 } }), { type: 'in' });
+    enterFrom(b, d, delay, { x: b.x - PX, rotation: b.rotation - 360, opacity: 0, blur: 10 }, { mid: { scaleX: b.scaleX * 0.9, scaleY: b.scaleY * 0.9, blur: 3 }, extraEnd: { blur: 0 } }), { type: 'in' });
 register('roll-in-blurred-right', 'Roll In Blurred (Right)', 'Rotate & Roll', (b, d, delay) =>
-    enterFrom(b, d, delay, { x: b.x + PX, rotation: b.rotation + 360, opacity: 0 }, { mid: { scaleX: 0.9, scaleY: 0.9 } }), { type: 'in' });
+    enterFrom(b, d, delay, { x: b.x + PX, rotation: b.rotation + 360, opacity: 0, blur: 10 }, { mid: { scaleX: b.scaleX * 0.9, scaleY: b.scaleY * 0.9, blur: 3 }, extraEnd: { blur: 0 } }), { type: 'in' });
 
 // ---- SWIRL IN ----
 const SWIRL_POS: Record<string, [number, number]> = {
@@ -310,9 +345,9 @@ register('swirl-in-fwd', 'Swirl In Forward', 'Rotate & Roll', (b, d, delay) =>
 register('swirl-in-bck', 'Swirl In Backward', 'Rotate & Roll', (b, d, delay) =>
     enterFrom(b, d, delay, { rotation: b.rotation - 540, scaleX: 2.5, scaleY: 2.5, opacity: 0 }), { type: 'in' });
 Object.entries(SWIRL_POS).forEach(([pos, [dx, dy]]) => {
-    register(`swirl-in-${pos}-fwd`, `Swirl In ${pos.toUpperCase()} (Fwd)`, 'Rotate & Roll', (b, d, delay) =>
+    register(`swirl-in-${pos}-fwd`, `Swirl In ${dirName(pos)} (Fwd)`, 'Rotate & Roll', (b, d, delay) =>
         enterFrom(b, d, delay, { rotation: b.rotation - 540, scaleX: 0, scaleY: 0, opacity: 0, x: b.x + dx, y: b.y + dy }), { type: 'in' });
-    register(`swirl-in-${pos}-bck`, `Swirl In ${pos.toUpperCase()} (Bck)`, 'Rotate & Roll', (b, d, delay) =>
+    register(`swirl-in-${pos}-bck`, `Swirl In ${dirName(pos)} (Bck)`, 'Rotate & Roll', (b, d, delay) =>
         enterFrom(b, d, delay, { rotation: b.rotation - 540, scaleX: 2, scaleY: 2, opacity: 0, x: b.x + dx, y: b.y + dy }), { type: 'in' });
 });
 
@@ -345,18 +380,52 @@ Object.entries(PUFF_POS).forEach(([pos, [dx, dy]]) => {
         // Puffs in out of a soft blur, like Animista's puff-in (blur 4px -> 0).
         enterFrom(b, d, delay, { scaleX: 2.2, scaleY: 2.2, opacity: 0, blur: 4, x: b.x + dx, y: b.y + dy }, { mid: { scaleX: 0.9, scaleY: 0.9, blur: 1 }, midAt: 0.5, extraEnd: { blur: 0 } }), { type: 'in' });
 });
+// Slit: appears far away as a thin slit (turned edge-on), then turns to face
+// you and comes forward (Animista slit-in-vertical / -horizontal).
 register('slit-in-vertical', 'Slit In Vertical', 'Puff & Slit', (b, d, delay) =>
-    enterFrom(b, d, delay, { rotation: b.rotation - 90, scaleX: 0.3, scaleY: 0.3, opacity: 0 }, { mid: { rotation: b.rotation + 15 } }), { type: 'in' });
+    enterFrom(b, d, delay, { scaleX: 0, scaleY: b.scaleY * 0.5, opacity: 0 }, {
+        mid: { scaleX: b.scaleX * 0.05, scaleY: b.scaleY * 0.8, opacity: b.opacity },
+        midAt: 0.54,
+        easing: 'power2.inOut',
+    }), { type: 'in', description: 'Opens from a thin vertical slit' });
 register('slit-in-horizontal', 'Slit In Horizontal', 'Puff & Slit', (b, d, delay) =>
-    enterFrom(b, d, delay, { rotation: b.rotation - 90, scaleY: 0.3, opacity: 0 }, { mid: { rotation: b.rotation + 15 } }), { type: 'in' });
+    enterFrom(b, d, delay, { scaleX: b.scaleX * 0.5, scaleY: 0, opacity: 0 }, {
+        mid: { scaleX: b.scaleX * 0.8, scaleY: b.scaleY * 0.05, opacity: b.opacity },
+        midAt: 0.54,
+        easing: 'power2.inOut',
+    }), { type: 'in', description: 'Opens from a thin horizontal slit' });
 
 // ---- SWING IN ----
-const SWING_POS: Record<string, [number, number]> = {
-    top: [0, -100], bottom: [0, 100], left: [-100, 0], right: [100, 0],
+// Swings open like a door hinged on the named edge (Animista swing-in-*-fwd):
+// the edge stays put while the rest of the layer folds out from it,
+// overshoots a little and settles.
+type Edge = 'top' | 'bottom' | 'left' | 'right';
+/** The pose that squashes the layer to `s` across `edge` while keeping that edge where it is. */
+const hinged = (b: ElementBaseState, el: DesignElement, edge: Edge, s: number): Partial_kf => {
+    const w = Number(el.width) || 300;
+    const h = Number(el.height) || (el.type === 'text' ? 60 : 200);
+    const { offsetX, offsetY } = parseTransformOrigin(el.transformOrigin, w, h);
+    const vertical = edge === 'top' || edge === 'bottom';
+    // Distance (unscaled, local px) from the pivot to the hinge edge.
+    const reach = edge === 'top' ? -offsetY : edge === 'bottom' ? h - offsetY : edge === 'left' ? -offsetX : w - offsetX;
+    // The edge sits at pivot + reach * scale; keep it at pivot + reach * base scale.
+    const baseScale = vertical ? b.scaleY : b.scaleX;
+    const shift = reach * baseScale * (1 - s);
+    const rad = (b.rotation * Math.PI) / 180;
+    const [lx, ly] = vertical ? [0, shift] : [shift, 0];
+    return {
+        x: b.x + lx * Math.cos(rad) - ly * Math.sin(rad),
+        y: b.y + lx * Math.sin(rad) + ly * Math.cos(rad),
+        ...(vertical ? { scaleY: b.scaleY * s } : { scaleX: b.scaleX * s }),
+    };
 };
-Object.entries(SWING_POS).forEach(([pos, [dx, dy]]) => {
-    register(`swing-in-${pos}-fwd`, `Swing In ${pos.toUpperCase()}`, 'Puff & Slit', (b, d, delay) =>
-        enterFrom(b, d, delay, { rotation: b.rotation - 70, scaleX: 0, scaleY: 0, opacity: 0, x: b.x + dx, y: b.y + dy }, { mid: { rotation: b.rotation + 12 } }), { type: 'in' });
+(['top', 'bottom', 'left', 'right'] as Edge[]).forEach((edge) => {
+    register(`swing-in-${edge}-fwd`, `Swing In ${dirName(edge)}`, 'Puff & Slit', (b, d, delay, el) =>
+        enterFrom(b, d, delay, { ...hinged(b, el, edge, 0), opacity: 0 }, {
+            mid: { ...hinged(b, el, edge, 1.08), opacity: b.opacity },
+            midAt: 0.65,
+            easing: 'power2.out',
+        }), { type: 'in', description: `Swings open from its ${edge} edge, like a door on a hinge` });
 });
 
 // ---- TYPOGRAPHY & TEXT IN ----
@@ -496,34 +565,91 @@ register('tracking-in-expand-fwd-bottom', 'Tracking In Expand Fwd (Bottom)', 'Te
 register('vibrate-3', 'Hard Vibration Alert', 'Emphasis & Loop', (b, d, delay) =>
     cycle(b, d, delay, [{ x: b.x }, { x: b.x - 9 }, { x: b.x + 9 }, { x: b.x - 9 }, { x: b.x + 9 }, { x: b.x - 9 }, { x: b.x }]), { loop: true, type: 'loop' });
 
-// ---- SHADOW DROP / POP (element enters from an offset "cast shadow" position) ----
+// ---- SHADOW DROP / POP ----
+// The layer fades in and a shadow drops in behind it (Animista shadow-drop-*):
+// soft, cast towards the named side (Center: all round). 2X casts it twice as
+// far and strong. Pop: a hard "3D" shadow grows out on the named side while
+// the layer moves away from it into place (Animista shadow-pop-*). TB / LR
+// (shadows on two opposite sides) cannot be drawn with one shadow; they are
+// kept for old banners as an all-round shadow but no longer offered.
 const SHADOW_DIR: Record<string, [number, number]> = {
-    tl: [-24, -24], top: [0, -24], tr: [24, -24],
-    left: [-24, 0], center: [0, 0], right: [24, 0],
-    bl: [-24, 24], bottom: [0, 24], br: [24, 24],
-    tb: [0, -24], lr: [-24, 0],
+    tl: [-1, -1], top: [0, -1], tr: [1, -1],
+    left: [-1, 0], center: [0, 0], right: [1, 0],
+    bl: [-1, 1], bottom: [0, 1], br: [1, 1],
+    tb: [0, 0], lr: [0, 0],
 };
-Object.entries(SHADOW_DIR).forEach(([dir, [dx, dy]]) => {
-    register(`shadow-drop-${dir}`, `Shadow Drop (${dir.toUpperCase()})`, 'Shadow', (b, d, delay) =>
-        enterFrom(b, d, delay, { opacity: 0, x: b.x - dx, y: b.y - dy }, { extraEnd: { x: b.x, y: b.y } }), { type: 'in' });
-    register(`shadow-drop-2-${dir}`, `Shadow Drop 2X (${dir.toUpperCase()})`, 'Shadow', (b, d, delay) =>
-        enterFrom(b, d, delay, { opacity: 0, x: b.x - dx * 2, y: b.y - dy * 2 }, { extraEnd: { x: b.x, y: b.y } }), { type: 'in' });
+const SHADOW_LABEL: Record<string, string> = {
+    tl: 'Top Left', top: 'Top', tr: 'Top Right', left: 'Left', center: 'Center', right: 'Right',
+    bl: 'Bottom Left', bottom: 'Bottom', br: 'Bottom Right', tb: 'Top & Bottom', lr: 'Left & Right',
+};
+const SHADOW_TWO_SIDED = new Set(['tb', 'lr']);
+const NO_SHADOW_KF = { castX: 0, castY: 0, castBlur: 0, castAlpha: 0 };
+/** Layer fades in over the first part while the shadow grows to `cast` over the whole play. */
+const shadowDrop = (b: ElementBaseState, d: number, delay: number, cast: { x: number; y: number; blur: number; alpha: number }): AnimationKeyframe[] => {
+    const start = delay > 0 ? delay : 0;
+    return [
+        kf(start, { ...b, opacity: 0, ...NO_SHADOW_KF, easing: 'power2.out' }),
+        kf(start + d * 0.3, { ...b, opacity: b.opacity, castX: cast.x * 0.15, castY: cast.y * 0.15, castBlur: cast.blur * 0.3, castAlpha: cast.alpha * 0.2, easing: 'power2.out' }),
+        kf(delay + d, { ...b, opacity: b.opacity, castX: cast.x, castY: cast.y, castBlur: cast.blur, castAlpha: cast.alpha, easing: 'power2.out' }),
+    ];
+};
+Object.entries(SHADOW_DIR).forEach(([dir, [ux, uy]]) => {
+    const name = SHADOW_LABEL[dir];
+    const hidden = SHADOW_TWO_SIDED.has(dir);
+    const round = ux === 0 && uy === 0;
+    register(`shadow-drop-${dir}`, `Shadow Drop (${name})`, 'Shadow', (b, d, delay) =>
+        shadowDrop(b, d, delay, round ? { x: 0, y: 0, blur: 20, alpha: 0.35 } : { x: ux * 10, y: uy * 10, blur: 16, alpha: 0.35 }), {
+        type: 'in',
+        description: round ? 'Fades in as a soft shadow drops in all round it' : `Fades in as a soft shadow drops in towards the ${name.toLowerCase()}`,
+        hidden,
+    });
+    register(`shadow-drop-2-${dir}`, `Shadow Drop 2X (${name})`, 'Shadow', (b, d, delay) =>
+        shadowDrop(b, d, delay, round ? { x: 0, y: 0, blur: 36, alpha: 0.5 } : { x: ux * 20, y: uy * 20, blur: 28, alpha: 0.45 }), {
+        type: 'in',
+        description: `Shadow Drop with a shadow twice as deep`,
+        hidden,
+    });
 });
-Object.entries(SHADOW_DIR).forEach(([dir, [dx, dy]]) => {
-    register(`shadow-pop-${dir}`, `Shadow Pop (${dir.toUpperCase()})`, 'Shadow', (b, d, delay) => {
+Object.entries(SHADOW_DIR).forEach(([dir, [ux, uy]]) => {
+    const name = SHADOW_LABEL[dir];
+    const round = ux === 0 && uy === 0;
+    register(`shadow-pop-${dir}`, `Shadow Pop (${name})`, 'Shadow', (b, d, delay) => {
         const start = delay > 0 ? delay : 0;
+        if (round) {
+            // No side to extrude to: the layer pops up off the page instead.
+            return [
+                kf(start, { ...b, opacity: 0, scaleX: b.scaleX * 0.9, scaleY: b.scaleY * 0.9, ...NO_SHADOW_KF, easing: 'back.out' }),
+                kf(start + d * 0.3, { ...b, opacity: b.opacity, easing: 'back.out' }),
+                kf(delay + d, { ...b, opacity: b.opacity, castX: 0, castY: 6, castBlur: 14, castAlpha: 0.45, easing: 'back.out' }),
+            ];
+        }
+        // The layer slides 8px away from the named side while a hard shadow
+        // fills the gap, so the shadow's far edge stays where the layer began.
+        const depth = 8;
         return [
-            kf(start, { ...b, opacity: b.opacity, x: b.x + dx, y: b.y + dy }),
-            kf(start + d * 0.35, { ...b, opacity: b.opacity, x: b.x - dx * 0.4, y: b.y - dy * 0.4 }),
-            kf(start + d, { ...b, opacity: b.opacity, x: b.x, y: b.y }),
+            kf(start, { ...b, opacity: 0, x: b.x + ux * depth, y: b.y + uy * depth, ...NO_SHADOW_KF, easing: 'power2.out' }),
+            kf(start + d * 0.25, { ...b, opacity: b.opacity, x: b.x + ux * depth, y: b.y + uy * depth, easing: 'power2.out' }),
+            kf(delay + d, { ...b, opacity: b.opacity, x: b.x, y: b.y, castX: ux * depth, castY: uy * depth, castBlur: 0, castAlpha: 0.55, easing: 'power2.out' }),
         ];
-    }, { type: 'in' });
+    }, {
+        type: 'in',
+        description: round ? 'Pops up off the page with a shadow under it' : `A solid 3D shadow grows out towards the ${name.toLowerCase()}`,
+        hidden: SHADOW_TWO_SIDED.has(dir),
+    });
 });
 
 // ---- TEXT POP UP (full directional set) ----
-Object.entries(SHADOW_DIR).forEach(([dir, [dx, dy]]) => {
-    register(`text-pop-up-${dir}`, `Text Pop Up (${dir.toUpperCase()})`, 'Text & Typography', (b, d, delay) =>
-        enterFrom(b, d, delay, { scaleX: 0.3, scaleY: 0.3, opacity: 0, x: b.x + dx * 0.6, y: b.y + dy * 0.6 }, { mid: { scaleX: 1.2, scaleY: 1.2 }, midAt: 0.5 }), { type: 'in' });
+// Pops up out of the named side (TB / LR were duplicates of Top / Left).
+const TEXT_POP_FROM: Record<string, [number, number]> = {
+    tl: [-1, -1], top: [0, -1], tr: [1, -1], left: [-1, 0], center: [0, 0], right: [1, 0],
+    bl: [-1, 1], bottom: [0, 1], br: [1, 1], tb: [0, -1], lr: [-1, 0],
+};
+Object.entries(TEXT_POP_FROM).forEach(([dir, [ux, uy]]) => {
+    register(`text-pop-up-${dir}`, `Text Pop Up (${SHADOW_LABEL[dir]})`, 'Text & Typography', (b, d, delay) =>
+        enterFrom(b, d, delay, { scaleX: b.scaleX * 0.3, scaleY: b.scaleY * 0.3, opacity: 0, x: b.x + ux * 14, y: b.y + uy * 14 }, { mid: { scaleX: b.scaleX * 1.2, scaleY: b.scaleY * 1.2 }, midAt: 0.5 }), {
+        type: 'in',
+        hidden: SHADOW_TWO_SIDED.has(dir),
+    });
 });
 
 // ===========================================================================
@@ -596,10 +722,12 @@ const fullTurn = (b: ElementBaseState, d: number, delay: number, degrees: number
     kf(delay + d, { ...b, rotation: b.rotation + degrees, easing: 'none' }),
 ];
 
+// The same turn as Clockwise Spin, kept for banners that use it.
 register('spin', 'Continuous 360° Spin', 'Emphasis & Loop', (b, d, delay) => fullTurn(b, d, delay, 360), {
     loop: true,
     type: 'loop',
     linear: true,
+    hidden: true,
 });
 
 // ---- DIRECTIONAL SPINS ----
@@ -719,12 +847,26 @@ Object.keys(KEN_BURNS).forEach((pos) => {
 // ===========================================================================
 
 // ---- FADE OUT ----
-Object.entries(FADE_DIRS).forEach(([id, [dx, dy]]) => {
-    const key = id === 'fade-in' ? 'fade-out' : id.replace('fade-in', 'fade-out');
-    const label = key.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-    register(key, label, 'Exit & Fade Out', (b, d, delay) => exitTo(b, d, delay, { opacity: 0, x: b.x + dx, y: b.y + dy }), {
+// Where the layer fades out TO: "Fade Out Up" / "Top" rise as they fade,
+// "Bottom Left" leaves towards the bottom left.
+const FADE_OUT_TO: Record<string, [number, number]> = {
+    'fade-out': [0, 0],
+    'fade-out-top': [0, -PX],
+    'fade-out-bottom': [0, PX],
+    'fade-out-up': [0, -PX],
+    'fade-out-down': [0, PX],
+    'fade-out-left': [-PX, 0],
+    'fade-out-right': [PX, 0],
+    'fade-out-top-right': [PX, -PX],
+    'fade-out-top-left': [-PX, -PX],
+    'fade-out-bottom-right': [PX, PX],
+    'fade-out-bottom-left': [-PX, PX],
+};
+Object.entries(FADE_OUT_TO).forEach(([id, [dx, dy]]) => {
+    register(id, titleCase(id), 'Exit & Fade Out', (b, d, delay) => exitTo(b, d, delay, { opacity: 0, x: b.x + dx, y: b.y + dy }), {
         type: 'out',
         description: 'Smooth fade transition out of view',
+        hidden: FADE_ALIASES.has(id),
     });
 });
 register('fade-out-blurred', 'Fade Out Blurred', 'Exit & Fade Out', (b, d, delay) =>
@@ -732,16 +874,18 @@ register('fade-out-blurred', 'Fade Out Blurred', 'Exit & Fade Out', (b, d, delay
 
 // ---- SLIDE OUT ----
 Object.entries(SLIDE_DIRS).forEach(([dir, [dx, dy]]) => {
-    register(`slide-out-${dir}`, `Slide Out ${dir.toUpperCase()}`, 'Exit & Slide Out', (b, d, delay) =>
-        exitTo(b, d, delay, { x: b.x + dx, y: b.y + dy, opacity: 0 }), { type: 'out' });
-    register(`slide-out-blurred-${dir}`, `Slide Out Blurred ${dir.toUpperCase()}`, 'Exit & Slide Out', (b, d, delay) =>
+    // A slide accelerates away (the mirror of Slide In's power3.out); a fade
+    // out drifts the same way more gently.
+    register(`slide-out-${dir}`, `Slide Out ${dirName(dir)}`, 'Exit & Slide Out', (b, d, delay) =>
+        exitTo(b, d, delay, { x: b.x + dx, y: b.y + dy, opacity: 0 }, { easing: 'power3.in' }), { type: 'out' });
+    register(`slide-out-blurred-${dir}`, `Slide Out Blurred ${dirName(dir)}`, 'Exit & Slide Out', (b, d, delay) =>
         exitTo(b, d, delay, { x: b.x + dx, y: b.y + dy, opacity: 0, scaleX: 0.9, scaleY: 0.9, blur: 8 }), { type: 'out' });
 });
 
 // ---- SCALE OUT & PUFF ----
 Object.entries(DIRS).forEach(([dir, [dx, dy]]) => {
     const key = dir === 'center' ? 'scale-out-center' : `scale-out-${dir}`;
-    register(key, `Scale Out ${dir.toUpperCase()}`, 'Exit & Scale Out', (b, d, delay) =>
+    register(key, `Scale Out ${dirName(dir)}`, 'Exit & Scale Out', (b, d, delay) =>
         exitTo(b, d, delay, { scaleX: 0, scaleY: 0, opacity: 0, x: b.x + dx, y: b.y + dy }, { mid: { scaleX: 1.1, scaleY: 1.1 }, midAt: 0.5 }), { type: 'out' });
 });
 register('puff-out-center', 'Puff & Dissolve Out', 'Exit & Scale Out', (b, d, delay) =>
@@ -791,91 +935,20 @@ const LEGACY: Record<string, string> = {
 
 export const LEGACY_ANIMATIONS = Object.entries(LEGACY).map(([id, label]) => ({ value: id, label }));
 
-/** Split text into characters and animate each one sequentially. */
-const splitTextChars = (_base: ElementBaseState, duration: number, delay: number, el: DesignElement): AnimationKeyframe[] => {
-    const totalChars = (el.text || '').length;
-    if (totalChars === 0) return [];
-    const charDuration = duration / totalChars;
-    const frames: AnimationKeyframe[] = [];
-    for (let i = 0; i < totalChars; i++) {
-        const charTime = delay + i * charDuration;
-        frames.push({
-            id: uid(),
-            time: charTime,
-            easing: 'power1.out',
-            opacity: i === 0 ? 0 : (el.opacity ?? 100),
-        });
-    }
-    // Add final frame to ensure full opacity
-    frames.push({
-        id: uid(),
-        time: delay + duration,
-        easing: 'power1.out',
-        opacity: el.opacity ?? 100,
-    });
-    return frames;
-};
-
-/** Split text into words and animate each one sequentially. */
-const splitTextWords = (_base: ElementBaseState, duration: number, delay: number, el: DesignElement): AnimationKeyframe[] => {
-    const words = (el.text || '').split(/\s+/).filter((w) => w.length > 0);
-    if (words.length === 0) return [];
-    const wordDuration = duration / words.length;
-    const frames: AnimationKeyframe[] = [];
-    for (let i = 0; i < words.length; i++) {
-        const wordTime = delay + i * wordDuration;
-        frames.push({
-            id: uid(),
-            time: wordTime,
-            easing: 'power1.out',
-            opacity: i === 0 ? 0 : (el.opacity ?? 100),
-        });
-    }
-    frames.push({
-        id: uid(),
-        time: delay + duration,
-        easing: 'power1.out',
-        opacity: el.opacity ?? 100,
-    });
-    return frames;
-};
-
-/** Animated characters fading in sequentially. */
-register('text-char-fade-up', 'Char Fade Up', 'Text & Typography', (b, d, delay, el) =>
-    splitTextChars(b, d, delay, el), { type: 'in' });
-/** Animated characters fading in from opposite direction sequentially. */
-register('text-char-fade-down', 'Char Fade Down', 'Text & Typography', (b, d, delay, el) =>
-    splitTextChars(b, d, delay, el), { type: 'in' });
-/** Animated words fading in sequentially. */
-register('text-word-fade', 'Word Fade', 'Text & Typography', (b, d, delay, el) =>
-    splitTextWords(b, d, delay, el), { type: 'in' });
-/** Animated characters scaling up one by one. */
-register('text-char-scale', 'Char Scale In', 'Text & Typography', (_b, d, delay, el) => {
-    const totalChars = (el.text || '').length;
-    if (totalChars === 0) return [];
-    const charDuration = d / totalChars;
-    const frames: AnimationKeyframe[] = [];
-    for (let i = 0; i < totalChars; i++) {
-        const charTime = delay + i * charDuration;
-        frames.push({
-            id: uid(),
-            time: charTime,
-            easing: 'back.out',
-            scaleX: i === 0 ? 0 : 1,
-            scaleY: i === 0 ? 0 : 1,
-            opacity: i === 0 ? 0 : (el.opacity ?? 100),
-        });
-    }
-    frames.push({
-        id: uid(),
-        time: delay + d,
-        easing: 'back.out',
-        scaleX: 1,
-        scaleY: 1,
-        opacity: el.opacity ?? 100,
-    });
-    return frames;
-}, { type: 'in' });
+// ---- OLD "CHAR / WORD" PRESETS ----
+// These animated the whole layer, never single letters or words (the old
+// frames just made it pop on at the end of the first letter's slot, and Up /
+// Down did exactly the same). Real letter-by-letter and word-by-word effects
+// are on the Text Animation tab, so these are no longer offered; banners
+// that use them get the whole-layer move their name suggests.
+register('text-char-fade-up', 'Char Fade Up', 'Text & Typography', (b, d, delay) =>
+    enterFrom(b, d, delay, { opacity: 0, y: b.y + 20 }), { type: 'in', hidden: true });
+register('text-char-fade-down', 'Char Fade Down', 'Text & Typography', (b, d, delay) =>
+    enterFrom(b, d, delay, { opacity: 0, y: b.y - 20 }), { type: 'in', hidden: true });
+register('text-word-fade', 'Word Fade', 'Text & Typography', (b, d, delay) =>
+    enterFrom(b, d, delay, { opacity: 0 }), { type: 'in', hidden: true });
+register('text-char-scale', 'Char Scale In', 'Text & Typography', (b, d, delay) =>
+    enterFrom(b, d, delay, { opacity: 0, scaleX: 0, scaleY: 0 }, { easing: 'back.out' }), { type: 'in', hidden: true });
 
 /** Human-readable label for any animation id (Animista catalog or legacy). */
 export const animationLabel = (id: string): string => {
@@ -913,7 +986,9 @@ export const getElementBaseStateRef = (el: DesignElement): ElementBaseState => (
     rotation: el.rotation || 0,
     scaleX: el.scaleX || 1,
     scaleY: el.scaleY || 1,
-    blur: el.shadowBlur || 0,
+    // Keyframe blur is an animated blur on top of the layer's own look (as in
+    // keyframes.getElementBaseState), not its shadow.
+    blur: 0,
     transformOrigin: el.transformOrigin || '50% 50%',
 });
 
@@ -923,6 +998,7 @@ export const getAnimationOptionGroups = () => {
     const groups: Array<{ label: string; options: Array<{ value: string; label: string; loop?: boolean }> }> = [];
     const byCat = new Map<string, Array<{ value: string; label: string; loop?: boolean }>>();
     Object.values(ANIMISTA_ANIMATIONS).forEach((a) => {
+        if (a.hidden) return;
         if (!byCat.has(a.category)) byCat.set(a.category, []);
         byCat.get(a.category)!.push({ value: a.id, label: a.label, loop: a.loop });
     });
@@ -971,7 +1047,7 @@ export const matchesAnimationTab = (def: AnimistaDef, tab: AnimationTab): boolea
 
 /** Presets shown for a tab, in catalog order. */
 export const getPresetsForTab = (tab: AnimationTab): AnimistaDef[] =>
-    Object.values(ANIMISTA_ANIMATIONS).filter((def) => matchesAnimationTab(def, tab));
+    Object.values(ANIMISTA_ANIMATIONS).filter((def) => !def.hidden && matchesAnimationTab(def, tab));
 
 /**
  * Option groups for a preset `<select>`, grouped by category.

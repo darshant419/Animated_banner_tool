@@ -3,6 +3,39 @@ import Konva from 'konva';
 import type { DesignElement, AnimationKeyframe } from '../../store/designStore';
 import { setLivePlayhead } from '../../utils/livePlayhead';
 import { getElementBaseState, getElementKeyframes, getElementTransformOffset, getLoopPlays, getSpinPlan, presetToKeyframes } from '../../utils/keyframes';
+import { NO_CAST, castAfter, castShadowCss, castVisible, hasCast, setsCast, type CastShadow } from '../../utils/castShadow';
+
+/**
+ * Shows an animated cast shadow (Shadow Drop / Pop presets) on a Konva node:
+ * a black shadow in place of the layer's own while it is visible, the
+ * layer's own shadow again once it has faded out. Rich-text layers draw as
+ * an HTML overlay, which reads the `castShadow` attribute as a CSS filter.
+ */
+export const applyCastShadow = (node: Konva.Node, el: DesignElement, cast: CastShadow) => {
+    const shape = node as Konva.Shape;
+    if (typeof shape.shadowBlur !== 'function') return;
+    if (castVisible(cast)) {
+        shape.shadowEnabled(true);
+        shape.shadowColor('#000000');
+        shape.shadowBlur(Math.max(0, cast.blur));
+        shape.shadowOffset({ x: cast.x, y: cast.y });
+        shape.shadowOpacity(Math.min(1, cast.alpha));
+    } else {
+        restoreOwnShadow(node, el);
+    }
+    node.setAttr('castShadow', castShadowCss(cast));
+};
+
+/** Puts the layer's own shadow (or none) back on its node. */
+export const restoreOwnShadow = (node: Konva.Node, el: DesignElement) => {
+    const shape = node as Konva.Shape;
+    if (typeof shape.shadowBlur !== 'function') return;
+    shape.shadowBlur(el.shadowBlur || 0);
+    shape.shadowColor(el.shadowColor as string);
+    shape.shadowOffset({ x: el.shadowOffsetX || 0, y: el.shadowOffsetY || 0 });
+    shape.shadowOpacity(el.shadowOpacity ?? 1);
+    node.setAttr('castShadow', '');
+};
 
 // Registry of per-board master-timeline seek callbacks so the Timeline can drive
 // every visible artboard's canvas at 60fps without forcing a global store update
@@ -50,11 +83,16 @@ export const buildElementTimeline = (
     const rotProxy = { val: base.rotation || 0 };
     const spinProxy = { val: 0 };
 
+    // Animated cast shadow: tweened on a proxy, drawn on every update.
+    const castFrames = hasCast(frames);
+    const castProxy: CastShadow = { ...NO_CAST };
+
     const timeline = gsap.timeline({
         defaults: { overwrite: 'auto' },
         smoothChildTiming: true,
         onUpdate: () => {
             if (spin) node.rotation(rotProxy.val + spinProxy.val);
+            if (castFrames) applyCastShadow(node, el, castProxy);
             const layer = node.getLayer();
             layer?.batchDraw();
         },
@@ -125,9 +163,24 @@ export const buildElementTimeline = (
         }
     }
 
+    // The shadow before the first frame is that frame's; each later frame
+    // that sets any part of it tweens from the previous frame's shadow.
+    let castState = frames[0] ? castAfter(NO_CAST, frames[0]) : NO_CAST;
+    if (castFrames) timeline.set(castProxy, { ...castState }, 0);
+
     let cursor = 0;
     for (let i = 0; i < frames.length; i++) {
         const kf = frames[i];
+        if (castFrames && i > 0 && setsCast(kf)) {
+            const next = castAfter(castState, kf);
+            timeline.fromTo(castProxy, { ...castState }, {
+                ...next,
+                duration: Math.max(0.01, kf.time - cursor),
+                ease: kf.easing || 'power1.inOut',
+                immediateRender: false,
+            }, cursor);
+            castState = next;
+        }
         // When the pre-hidden hold tween already covers 0 -> first.time holding
         // the exact same state, or when the first keyframe is at t=0 (already set by
         // timeline.set at line 99), skip the redundant first tween so it never conflicts
@@ -258,6 +311,7 @@ export const buildMasterTimeline = (
 // Global active preview tracker so we can cancel isolated previews anytime
 let activePreviewTimeline: gsap.core.Timeline | null = null;
 let activePreviewNode: Konva.Node | null = null;
+let activePreviewElement: DesignElement | null = null;
 let activePreviewBaseState: { x: number; y: number; opacity: number; rotation: number; scaleX: number; scaleY: number; shadowBlur: number; offsetX: number; offsetY: number } | null = null;
 
 /**
@@ -278,6 +332,7 @@ export const previewElementOnCanvas = (
     const base = getElementBaseState(el);
     const anyNode = node as any;
     activePreviewNode = node;
+    activePreviewElement = el;
     activePreviewBaseState = {
         x: node.x(),
         y: node.y(),
@@ -316,9 +371,9 @@ export const previewElementOnCanvas = (
                     node.getLayer()?.batchDraw();
                 },
                 onComplete: () => {
-                    if (typeof anyNode.shadowBlur === 'function') {
-                        anyNode.shadowBlur(base.blur || 0);
-                    }
+                    // The layer's own shadow (a blur or cast-shadow preview
+                    // borrowed the node's shadow while it ran).
+                    restoreOwnShadow(node, el);
                     node.getLayer()?.batchDraw();
                 },
             });
@@ -350,11 +405,14 @@ export const stopActivePreview = () => {
             activePreviewNode.offsetX(activePreviewBaseState.offsetX);
             activePreviewNode.offsetY(activePreviewBaseState.offsetY);
         }
-        if (typeof anyNode.shadowBlur === 'function') {
+        if (activePreviewElement) {
+            restoreOwnShadow(activePreviewNode, activePreviewElement);
+        } else if (typeof anyNode.shadowBlur === 'function') {
             anyNode.shadowBlur(activePreviewBaseState.shadowBlur);
         }
         activePreviewNode.getLayer()?.batchDraw();
         activePreviewNode = null;
+        activePreviewElement = null;
         activePreviewBaseState = null;
     }
 };
