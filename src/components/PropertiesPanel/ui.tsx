@@ -27,10 +27,14 @@ export const Section: React.FC<{
     /** Shown on the right of the header (a switch, a reset link, a badge...). */
     action?: React.ReactNode;
     defaultOpen?: boolean;
+    /** Keeps the section open (and its header from closing it) while true. */
+    forceOpen?: boolean;
     children?: React.ReactNode;
-}> = ({ id, title, icon, action, defaultOpen = true, children }) => {
-    const [open, setOpen] = React.useState(() => rememberedOpen.get(id) ?? defaultOpen);
+}> = ({ id, title, icon, action, defaultOpen = true, forceOpen = false, children }) => {
+    const [remembered, setOpen] = React.useState(() => rememberedOpen.get(id) ?? defaultOpen);
+    const open = remembered || forceOpen;
     const toggle = () => {
+        if (forceOpen) return;
         const next = !open;
         rememberedOpen.set(id, next);
         setOpen(next);
@@ -101,14 +105,20 @@ export const Badge: React.FC<{ children: React.ReactNode; tone?: 'ok' | 'muted' 
 
 const readNumber = (raw: string): number | undefined => {
     if (raw.trim() === '') return undefined;
-    const n = Number(raw);
+    const n = Number(raw.trim().replace(',', '.'));
     return Number.isFinite(n) ? n : undefined;
 };
 
 /**
  * Number input. With `prefix` (X, Y, W...) the prefix sits inside the field and
  * can be dragged left / right to change the value, like in design tools.
- * Empty input reports `undefined` when `allowEmpty`, otherwise it is ignored.
+ *
+ * Typing is free: the box shows exactly what is typed (empty, "0", "1." …)
+ * and a valid number in range applies straight away. Anything else waits
+ * until the field is left or Enter is pressed: then an empty box reports
+ * `undefined` when `allowEmpty` (otherwise the value comes back), and a
+ * number out of range is clamped. ↑ / ↓ step (Shift: ×10), Esc undoes the
+ * typing.
  */
 export const NumberField: React.FC<{
     label?: React.ReactNode;
@@ -128,12 +138,28 @@ export const NumberField: React.FC<{
     'data-field'?: string;
 }> = ({ label, prefix, suffix, value, onChange, min, max, step = 1, placeholder, title, allowEmpty, disabled, className, ...rest }) => {
     const clamp = (n: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, n));
+    const inRange = (n: number) => n === clamp(n);
     const decimals = String(step).includes('.') ? String(step).split('.')[1].length : 0;
     const round = (n: number) => Number(n.toFixed(Math.min(4, decimals)));
+    /** What is being typed (null: show the value). */
+    const [draft, setDraft] = React.useState<string | null>(null);
+    const [focused, setFocused] = React.useState(false);
+
+    /** Settles what was typed: clamps it, or brings the value back. */
+    const finish = (raw: string) => {
+        const n = readNumber(raw);
+        if (n === undefined) {
+            if (raw.trim() === '' && allowEmpty && value !== undefined) onChange(undefined);
+        } else if (clamp(n) !== value) {
+            onChange(clamp(n));
+        }
+        setDraft(null);
+    };
 
     const startScrub = (e: React.PointerEvent) => {
         if (disabled) return;
         e.preventDefault();
+        setDraft(null);
         const startX = e.clientX;
         const start = value ?? 0;
         const move = (ev: PointerEvent) => {
@@ -163,24 +189,54 @@ export const NumberField: React.FC<{
                 </span>
             )}
             <input
-                type="number"
+                type="text"
                 inputMode="decimal"
-                value={value ?? ''}
-                min={min}
-                max={max}
-                step={step}
+                autoComplete="off"
+                spellCheck={false}
+                value={focused && draft !== null ? draft : value ?? ''}
                 placeholder={placeholder}
                 title={title}
                 disabled={disabled}
                 aria-label={rest['aria-label'] ?? (typeof label === 'string' ? label : typeof prefix === 'string' ? prefix : undefined)}
                 data-field={rest['data-field']}
+                onFocus={() => {
+                    // A real return to the field starts fresh; a hop out and
+                    // straight back (the text editor applying a size) keeps
+                    // what is being typed.
+                    if (!focused) setDraft(null);
+                    setFocused(true);
+                }}
+                onBlur={(e) => {
+                    setFocused(false);
+                    const to = e.relatedTarget;
+                    if (to instanceof HTMLElement && to.isContentEditable) return;
+                    finish(e.currentTarget.value);
+                }}
                 onChange={(e) => {
-                    const n = readNumber(e.target.value);
-                    if (n === undefined) {
-                        if (allowEmpty) onChange(undefined);
-                        return;
+                    const raw = e.target.value;
+                    setDraft(raw);
+                    const n = readNumber(raw);
+                    if (n !== undefined) {
+                        if (inRange(n) && n !== value) onChange(n);
+                    } else if (raw.trim() === '' && allowEmpty && value !== undefined) {
+                        onChange(undefined);
                     }
-                    onChange(n);
+                }}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        finish(e.currentTarget.value);
+                    } else if (e.key === 'Escape' && draft !== null) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDraft(null);
+                    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        const base = readNumber(e.currentTarget.value) ?? value ?? 0;
+                        const steps = (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1);
+                        setDraft(null);
+                        onChange(round(clamp(base + steps * step)));
+                    }
                 }}
                 className={cx(fieldBase, 'pp-number tabular-nums', prefix ? 'pl-7' : 'pl-2.5', suffix ? 'pr-7' : 'pr-2')}
             />
@@ -260,17 +316,38 @@ export const ColorField: React.FC<{
     value: string;
     onChange: (value: string) => void;
     title?: string;
+    /** The text it stands for has several colours: shows "Mixed". */
+    mixed?: boolean;
     'aria-label'?: string;
-}> = ({ label, value, onChange, title, ...rest }) => {
-    const [draft, setDraft] = React.useState(value);
-    React.useEffect(() => setDraft(value), [value]);
+}> = ({ label, value, onChange, title, mixed, ...rest }) => {
+    // What is typed in the hex box (null: show the value). A full #RRGGBB
+    // applies as it is typed; anything shorter on Enter or leaving the box.
+    const [draft, setDraft] = React.useState<string | null>(null);
+    const [invalid, setInvalid] = React.useState(false);
     // The field box the presets panel opens under (null = closed).
     const [presetAnchor, setPresetAnchor] = React.useState<HTMLElement | null>(null);
     const closePresets = React.useCallback(() => setPresetAnchor(null), []);
     const safe = HEX.test(value) ? toSixDigits(value) : '#000000';
     const name = rest['aria-label'] ?? (typeof label === 'string' ? label : 'Color');
+    const parse = (raw: string) => {
+        const v = raw.trim();
+        const withHash = v.startsWith('#') ? v : `#${v}`;
+        return HEX.test(withHash) ? toSixDigits(withHash).toLowerCase() : null;
+    };
+    const finish = (raw: string) => {
+        const hex = parse(raw);
+        if (hex) {
+            if (mixed || hex !== safe.toLowerCase()) onChange(hex);
+        } else if (raw.trim() !== '') {
+            setInvalid(true);
+            return false;
+        }
+        setDraft(null);
+        setInvalid(false);
+        return true;
+    };
     const control = (
-        <div className={cx(fieldBase, 'flex items-center gap-2 pl-1 pr-2')} title={title}>
+        <div className={cx(fieldBase, 'flex items-center gap-2 pl-1 pr-2', invalid && '!border-red-500')} title={title}>
             <button
                 type="button"
                 onClick={(e) => {
@@ -280,29 +357,53 @@ export const ColorField: React.FC<{
                 aria-label={`${name}: presets`}
                 aria-expanded={!!presetAnchor}
                 data-color-swatch
-                title="Color presets"
+                title={mixed ? 'Several colours — pick one for all of it' : 'Color presets'}
                 className={cx(
                     'relative w-6 h-6 rounded-md overflow-hidden border border-overlay/15 shrink-0 cursor-pointer',
                     presetAnchor && 'ring-2 ring-red-500/40',
                 )}
-                style={{ background: safe }}
+                style={{ background: mixed ? 'conic-gradient(#e4567d, #f5b942, #34c38f, #3b82f6, #8b7cf6, #e4567d)' : safe }}
             />
             {presetAnchor && (
                 <ColorPresetPopover anchor={presetAnchor} value={safe} name={name} onPick={onChange} onClose={closePresets} />
             )}
             <input
                 type="text"
-                value={draft.toUpperCase()}
+                value={draft ?? (mixed ? '' : value.toUpperCase())}
+                placeholder={mixed ? 'Mixed' : undefined}
                 spellCheck={false}
+                autoComplete="off"
                 aria-label={`${name} hex`}
+                aria-invalid={invalid}
                 onChange={(e) => {
-                    const v = e.target.value.trim();
+                    const v = e.target.value;
                     setDraft(v);
-                    const withHash = v.startsWith('#') ? v : `#${v}`;
-                    if (HEX.test(withHash)) onChange(toSixDigits(withHash).toLowerCase());
+                    setInvalid(false);
+                    const hex = /^#?[0-9a-f]{6}$/i.test(v.trim()) ? parse(v) : null;
+                    if (hex && (mixed || hex !== safe.toLowerCase())) onChange(hex);
                 }}
-                onBlur={() => setDraft(value)}
-                className="flex-1 min-w-0 bg-transparent text-xs font-mono text-gray-200 focus:outline-none"
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        finish(e.currentTarget.value);
+                    } else if (e.key === 'Escape' && draft !== null) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDraft(null);
+                        setInvalid(false);
+                    }
+                }}
+                onBlur={(e) => {
+                    // The text editor taking focus for a moment to apply the
+                    // colour is not leaving the box.
+                    const to = e.relatedTarget;
+                    if (to instanceof HTMLElement && to.isContentEditable) return;
+                    if (draft !== null && !finish(draft)) {
+                        setDraft(null);
+                        setInvalid(false);
+                    }
+                }}
+                className="flex-1 min-w-0 bg-transparent text-xs font-mono text-gray-200 placeholder:text-gray-500 focus:outline-none"
             />
         </div>
     );

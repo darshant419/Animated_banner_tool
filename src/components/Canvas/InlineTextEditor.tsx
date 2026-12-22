@@ -6,6 +6,7 @@ import type { DesignElement } from '../../store/designStore';
 import { getElementTransformOffset } from '../../utils/keyframes';
 import { MARKER_COLOR_PROPERTY, escapeHtml, sanitizeRichText } from '../../utils/richText';
 import { getTextShadowCss } from '../../utils/imageEffects';
+import { TEXT_EDIT_ACTION_KEYS, useTextEditSession, type TextEditActions } from '../../store/textEditSession';
 
 /** Where the text is drawn on the canvas when editing starts (banner px). */
 export interface TextEditPose {
@@ -35,23 +36,6 @@ const MAX_FONT_SIZE = 400;
 
 const formatFontSize = (px: number) => String(Math.round(px * 10) / 10);
 
-/**
- * When a style (e.g. font size or color) is applied to a selection, inner
- * spans that already carry the same property would otherwise win over the new
- * outer wrapper. Strip those properties from descendants and unwrap spans
- * that are left with no styling at all.
- */
-const clearNestedInlineStyle = (root: HTMLElement, style: Partial<CSSStyleDeclaration>) => {
-  const keys = Object.keys(style) as (keyof CSSStyleDeclaration)[];
-  root.querySelectorAll<HTMLElement>('*').forEach((node) => {
-    keys.forEach((key) => {
-      if (node.style[key]) (node.style as unknown as Record<string, string>)[key as string] = '';
-    });
-    if (node.tagName === 'SPAN' && !node.getAttribute('style')?.trim() && node.attributes.length <= 1) {
-      node.replaceWith(...Array.from(node.childNodes));
-    }
-  });
-};
 const MIN_LINE_HEIGHT = 1;
 const MAX_LINE_HEIGHT = 1000;
 const MAX_TOP_SPACE = 1000;
@@ -135,6 +119,52 @@ const getInlineElement = (node: Node | null): HTMLElement | null => {
 
 const isRangeWithin = (range: Range, element: HTMLElement) =>
   element.contains(range.startContainer) && element.contains(range.endContainer);
+
+/** A selected piece of one text node: characters [start, end). */
+interface TextRun { node: Text; start: number; end: number }
+
+/** The text runs a selection covers, in document order (empty pieces left out). */
+const selectedRuns = (range: Range): TextRun[] => {
+  const root = range.commonAncestorContainer;
+  const nodes: Text[] = [];
+  if (root.nodeType === Node.TEXT_NODE) nodes.push(root as Text);
+  else {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (range.intersectsNode(node)) nodes.push(node as Text);
+    }
+  }
+  return nodes
+    .map((node) => ({
+      node,
+      start: node === range.startContainer ? range.startOffset : 0,
+      end: node === range.endContainer ? range.endOffset : node.length,
+    }))
+    .filter(({ start, end }) => end > start);
+};
+
+/**
+ * The text a caret sits in or right after. A caret between elements (e.g.
+ * at the very end, after a styled span) reads the text before it, whose
+ * style is what typing continues with.
+ */
+const textAtCaret = (range: Range): Node => {
+  let node: Node = range.startContainer;
+  if (node.nodeType === Node.TEXT_NODE) return node;
+  const offset = range.startOffset;
+  const before = offset > 0 ? node.childNodes[offset - 1] : null;
+  node = before ?? node.childNodes[offset] ?? node;
+  while (node.nodeType === Node.ELEMENT_NODE && node.childNodes.length) {
+    node = before ? node.lastChild! : node.firstChild!;
+  }
+  return node;
+};
+
+/** Name of the CSS highlight that keeps the selection visible while the panel has focus. */
+const SELECTION_HIGHLIGHT = 'text-edit-selection';
+
+/** First family of a font stack, without quotes ("'Sofia Sans', sans-serif" → Sofia Sans). */
+const firstFamily = (stack: string) => stack.split(',')[0].trim().replace(/^["']|["']$/g, '');
 
 const isFormatActive = (
   range: Range,
@@ -371,6 +401,22 @@ export function InlineTextEditor({
   const [textColor, setTextColor] = useState(colorToHex(element.fill || '#000000'));
   const [fontSizeInput, setFontSizeInput] = useState(formatFontSize(element.fontSize || 14));
   const [toolbarPosition, setToolbarPosition] = useState<{ left: number; top: number } | null>(null);
+  // While the Properties panel shows this layer, its Text section is the
+  // formatting box (it calls the actions below); without a panel the
+  // controls float under the text.
+  const panelAttached = useTextEditSession((s) => s.panelAttached);
+  const setEditingId = useTextEditSession((s) => s.setEditingId);
+  const setSessionFormat = useTextEditSession((s) => s.setFormat);
+  const setSessionActions = useTextEditSession((s) => s.setActions);
+  // Layout effect: the panel takes over before the first paint, so the
+  // floating controls never flash under the text first.
+  useLayoutEffect(() => {
+    setEditingId(element.id);
+    return () => {
+      setEditingId(null);
+      setSessionFormat(null);
+    };
+  }, [element.id, setEditingId, setSessionFormat]);
 
   const saveSelection = () => {
     const selection = window.getSelection();
@@ -381,17 +427,29 @@ export function InlineTextEditor({
     }
   };
 
-  /** Shows the paragraph settings (line height, space above) of the caret's paragraph. */
+  /**
+   * Shows the paragraph settings (line height, space above) of the caret's
+   * paragraph, and returns them for the Properties panel (line height there
+   * is × font size, like the layer's own).
+   */
   const readParagraphSettings = (range: Range, editor: HTMLElement) => {
     const block = closestBlock(range.startContainer, editor);
     const host = block || getInlineElement(range.startContainer) || editor;
-    const actual = Number.parseFloat(window.getComputedStyle(host).lineHeight);
+    const hostStyle = window.getComputedStyle(host);
+    const actual = Number.parseFloat(hostStyle.lineHeight);
+    const hostSize = Number.parseFloat(hostStyle.fontSize);
     setLineHeightActual(Number.isFinite(actual) ? formatPx(actual) : '');
     const explicit = block?.style.lineHeight || '';
     // Only px values are shown as set; anything else (older content) shows
     // as the default with its real size as the hint.
     setLineHeightInput(/px$/i.test(explicit) ? formatPx(Number.parseFloat(explicit)) : '');
-    setTopSpace(block ? formatPx(Number.parseFloat(block.style.marginTop) || 0) : '0');
+    const top = block ? Number.parseFloat(block.style.marginTop) || 0 : 0;
+    setTopSpace(formatPx(top));
+    const toRatio = (px: number) => (Number.isFinite(px) && hostSize > 0 ? Math.round((px / hostSize) * 100) / 100 : undefined);
+    let lineHeight: number | undefined;
+    if (/px$/i.test(explicit)) lineHeight = toRatio(Number.parseFloat(explicit));
+    else if (/^\d+(\.\d+)?$/.test(explicit)) lineHeight = Number(explicit);
+    return { lineHeight, lineHeightActual: toRatio(actual), topSpace: top };
   };
 
   const restoreSelection = () => {
@@ -418,29 +476,62 @@ export function InlineTextEditor({
     const editor = editorRef.current;
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
     if (!editor || !range || !isRangeWithin(range, editor)) return;
-    setActiveFormats({
-      bold: isFormatActive(range, editor, ['B', 'STRONG'], 'fontWeight'),
-      italic: isFormatActive(range, editor, ['I', 'EM'], 'fontStyle'),
-      underline: isFormatActive(range, editor, ['U'], 'textDecoration'),
+    // Every selected word counts (the caret's spot when nothing is
+    // selected): a style shows as on only when all of them have it, and a
+    // value shows only when they all share it.
+    const runs = range.collapsed ? [] : selectedRuns(range);
+    const words = (runs.length ? runs.map((run) => run.node) : [textAtCaret(range)])
+      .map((node) => getInlineElement(node) || editor)
+      .map((el) => (editor.contains(el) ? el : editor));
+    const looks = words.map((el) => window.getComputedStyle(el));
+    const underlined = (el: HTMLElement) => {
+      for (let node: HTMLElement | null = el; node && editor.contains(node); node = node.parentElement) {
+        if (window.getComputedStyle(node).textDecorationLine.includes('underline')) return true;
+      }
+      return false;
+    };
+    const shared = <T,>(values: T[]): T | undefined => (new Set(values).size === 1 ? values[0] : undefined);
+    const formats = {
+      bold: looks.every((look) => look.fontWeight === 'bold' || Number.parseInt(look.fontWeight, 10) >= 600),
+      italic: looks.every((look) => look.fontStyle === 'italic' || look.fontStyle === 'oblique'),
+      underline: words.every(underlined),
       superscript: isFormatActive(range, editor, ['SUP'], 'verticalAlign', 'super'),
       subscript: isFormatActive(range, editor, ['SUB'], 'verticalAlign', 'sub'),
-    });
+    };
+    setActiveFormats(formats);
     const list = getInlineElement(range.startContainer)?.closest('ul, ol');
     const inList = !!list && editor.contains(list);
-    setActiveList(inList ? (list.tagName === 'OL' ? 'ol' : 'ul') : null);
+    const listKind = inList ? (list.tagName === 'OL' ? 'ol' : 'ul') : null;
+    setActiveList(listKind);
+    let markerColor = bulletColor;
     if (inList) {
       const listStyle = window.getComputedStyle(list);
-      setBulletColor(colorToHex(listStyle.getPropertyValue(MARKER_COLOR_PROPERTY).trim() || listStyle.color));
+      markerColor = colorToHex(listStyle.getPropertyValue(MARKER_COLOR_PROPERTY).trim() || listStyle.color);
+      setBulletColor(markerColor);
     }
-    const textElement = getInlineElement(range.startContainer) || editor;
-    setTextColor(colorToHex(window.getComputedStyle(textElement).color));
-    const computedSize = parseFloat(window.getComputedStyle(textElement).fontSize);
-    if (Number.isFinite(computedSize)) setFontSizeInput(formatFontSize(computedSize));
-    const alignment = window.getComputedStyle(textElement).textAlign;
-    if (alignment === 'left' || alignment === 'center' || alignment === 'right') {
-      setTextAlign(alignment);
-    }
-    readParagraphSettings(range, editor);
+    const color = shared(looks.map((look) => colorToHex(look.color))) ?? '';
+    if (color) setTextColor(color);
+    const size = shared(looks.map((look) => Math.round(Number.parseFloat(look.fontSize) * 10) / 10));
+    setFontSizeInput(size !== undefined && Number.isFinite(size) ? formatFontSize(size) : '');
+    const alignment = looks[0].textAlign;
+    const align = alignment === 'center' || alignment === 'right' ? alignment : 'left';
+    setTextAlign(align);
+    const spacing = shared(looks.map((look) => {
+      const px = Number.parseFloat(look.letterSpacing);
+      return Number.isFinite(px) ? Math.round(px * 10) / 10 : 0;
+    }));
+    const paragraph = readParagraphSettings(range, editor);
+    setSessionFormat({
+      ...formats,
+      list: listKind,
+      bulletColor: markerColor,
+      align,
+      color,
+      fontSize: size !== undefined && Number.isFinite(size) ? size : undefined,
+      fontFamily: shared(looks.map((look) => firstFamily(look.fontFamily))) ?? '',
+      letterSpacing: spacing,
+      ...paragraph,
+    });
   };
 
   /**
@@ -478,19 +569,45 @@ export function InlineTextEditor({
     const editor = editorRef.current;
     if (!editor) return;
     editor.focus();
+    // Opened by a whole-box control in the Properties panel (superscript,
+    // lists …): select all of the text and run it. Otherwise the caret goes
+    // to the end.
+    const session = useTextEditSession.getState();
+    const pending = session.pendingEdit?.id === element.id ? session.pendingEdit : null;
     const range = document.createRange();
     range.selectNodeContents(editor);
-    range.collapse(false);
+    if (!pending) range.collapse(false);
     const selection = window.getSelection();
     selection?.removeAllRanges();
     selection?.addRange(range);
     selectionRef.current = range.cloneRange();
     refreshFormats();
+    if (pending) {
+      session.clearPendingEdit();
+      const actions = useTextEditSession.getState().actions;
+      if (actions) pending.run(actions);
+    }
     // Runs once, when the editor opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Keep the selection and the shown formatting up to date however it changes
+  // (a drag that ends outside the text, Shift+arrows, select-all …), so the
+  // panel always acts on what is selected.
+  useEffect(() => {
+    const onSelectionChange = () => {
+      const selection = window.getSelection();
+      const editor = editorRef.current;
+      if (!editor || !selection?.rangeCount || !isRangeWithin(selection.getRangeAt(0), editor)) return;
+      saveSelection();
+      refreshFormats();
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+  });
+
   useLayoutEffect(() => {
+    if (panelAttached) return;
     const updateToolbarPosition = () => {
       const editorBounds = editorRef.current?.getBoundingClientRect();
       const toolbarBounds = toolbarRef.current?.getBoundingClientRect();
@@ -516,7 +633,7 @@ export function InlineTextEditor({
       observer?.disconnect();
     };
     // Re-anchor the toolbar whenever the canvas moves (scroll) or is zoomed.
-  }, [canvasOffset.left, canvasOffset.top, zoom]);
+  }, [canvasOffset.left, canvasOffset.top, zoom, panelAttached]);
 
   const toggleInlineTag = (
     tagName: string,
@@ -588,29 +705,52 @@ export function InlineTextEditor({
     refreshFormats();
   };
 
+  /**
+   * Styles the selected words. Each selected piece of text is styled where it
+   * is (a span it alone fills is reused, otherwise it gets its own span), so
+   * links, lists and paragraphs keep their markup and restyling the same
+   * words never nests spans. With only a caret, the style applies to what is
+   * typed next.
+   */
   const applyInlineStyle = (style: Partial<CSSStyleDeclaration>) => {
     if (!restoreSelection()) return;
     const editor = editorRef.current;
     const selection = window.getSelection();
     if (!editor || !selection || selection.rangeCount === 0) return;
     const range = selection.getRangeAt(0);
-    const wrapper = document.createElement('span');
-    Object.assign(wrapper.style, style);
     if (range.collapsed) {
+      const wrapper = document.createElement('span');
+      Object.assign(wrapper.style, style);
       range.insertNode(wrapper);
       range.setStart(wrapper, 0);
       range.collapse(true);
       selection.removeAllRanges();
       selection.addRange(range);
-    } else {
-      wrapper.appendChild(range.extractContents());
-      clearNestedInlineStyle(wrapper, style);
-      range.insertNode(wrapper);
-      const selectedRange = document.createRange();
-      selectedRange.selectNodeContents(wrapper);
-      selection.removeAllRanges();
-      selection.addRange(selectedRange);
+      saveSelection();
+      return;
     }
+    const runs = selectedRuns(range);
+    if (runs.length === 0) return;
+    const styled = runs.map(({ node, start, end }) => {
+      const parent = node.parentElement;
+      if (start === 0 && end === node.length && parent && parent !== editor && parent.tagName === 'SPAN' && parent.childNodes.length === 1) {
+        Object.assign(parent.style, style);
+        return node;
+      }
+      if (end < node.length) node.splitText(end);
+      const piece = start > 0 ? node.splitText(start) : node;
+      const span = document.createElement('span');
+      Object.assign(span.style, style);
+      piece.replaceWith(span);
+      span.appendChild(piece);
+      return piece;
+    });
+    const last = styled[styled.length - 1];
+    const next = document.createRange();
+    next.setStart(styled[0], 0);
+    next.setEnd(last, last.length);
+    selection.removeAllRanges();
+    selection.addRange(next);
     saveSelection();
   };
 
@@ -722,8 +862,10 @@ export function InlineTextEditor({
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
     if (event.key === 'Escape') {
+      // Esc finishes editing and keeps the text, like clicking outside
+      // (Ctrl+Z undoes it).
       event.preventDefault();
-      onCancel();
+      commit();
     } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       const editor = editorRef.current;
@@ -741,6 +883,84 @@ export function InlineTextEditor({
     if (!editor) return;
     onCommit(sanitizeRichText(editor.innerHTML), editor.innerText);
   };
+
+  // While focus is in the Properties panel the text loses its native
+  // selection highlight; a CSS highlight keeps the selected words marked.
+  const showSelectionHighlight = () => {
+    const range = selectionRef.current;
+    if (!range || range.collapsed || typeof Highlight === 'undefined' || !('highlights' in CSS)) return;
+    CSS.highlights.set(SELECTION_HIGHLIGHT, new Highlight(range));
+  };
+  const hideSelectionHighlight = () => {
+    if (typeof CSS !== 'undefined' && 'highlights' in CSS) CSS.highlights.delete(SELECTION_HIGHLIGHT);
+  };
+  useEffect(() => () => {
+    if (typeof CSS !== 'undefined' && 'highlights' in CSS) CSS.highlights.delete(SELECTION_HIGHLIGHT);
+  }, []);
+
+  /**
+   * Runs a change from a Properties panel field. Applying it puts focus in the
+   * text (to restore the selection); a field being typed in gets focus back,
+   * so the next key goes into the field and not into the text.
+   */
+  const fromPanelField = (apply: () => void) => {
+    const active = document.activeElement;
+    const field = active instanceof HTMLInputElement && !editorRef.current?.contains(active) ? active : null;
+    let caret: [number | null, number | null] | null = null;
+    try { caret = field ? [field.selectionStart, field.selectionEnd] : null; } catch { caret = null; }
+    apply();
+    saveSelection();
+    refreshFormats();
+    if (field?.isConnected) {
+      field.focus({ preventScroll: true });
+      try {
+        if (caret && caret[0] !== null) field.setSelectionRange(caret[0], caret[1]);
+      } catch { /* number inputs have no caret position */ }
+    }
+  };
+
+  // The Properties panel's Text section calls these while it is the
+  // formatting box. Kept in a ref (refreshed after every render) behind
+  // stable wrappers, so the panel never calls a stale copy.
+  const actionsRef = useRef<TextEditActions | null>(null);
+  useLayoutEffect(() => {
+    actionsRef.current = {
+      toggleBold: () => toggleInlineTag('strong', ['B', 'STRONG'], 'fontWeight', { fontWeight: 'normal' }),
+      toggleItalic: () => toggleInlineTag('em', ['I', 'EM'], 'fontStyle', { fontStyle: 'normal' }),
+      toggleUnderline: () => toggleInlineTag('u', ['U'], 'textDecoration', { textDecoration: 'none' }),
+      toggleSuperscript: () => toggleInlineTag('sup', ['SUP'], 'verticalAlign', { verticalAlign: 'baseline', fontSize: 'inherit' }, 'super'),
+      toggleSubscript: () => toggleInlineTag('sub', ['SUB'], 'verticalAlign', { verticalAlign: 'baseline', fontSize: 'inherit' }, 'sub'),
+      insertLink,
+      toggleList,
+      setAlign: applyAlignment,
+      setFontSize: (px) => fromPanelField(() => {
+        if (Number.isFinite(px) && px > 0) applyFontSize(Math.min(Math.max(px, MIN_FONT_SIZE), MAX_FONT_SIZE));
+      }),
+      setFontFamily: (family) => fromPanelField(() => applyInlineStyle({ fontFamily: family })),
+      setColor: (hex) => fromPanelField(() => applyInlineStyle({ color: hex })),
+      setLetterSpacing: (px) => fromPanelField(() => {
+        if (Number.isFinite(px)) applyInlineStyle({ letterSpacing: `${Math.min(Math.max(px, -50), 200)}px` });
+      }),
+      setLineHeight: (ratio) => fromPanelField(() => {
+        const value = ratio === undefined || !Number.isFinite(ratio) || ratio <= 0
+          ? ''
+          : String(Math.round(Math.min(Math.max(ratio, 0.1), 10) * 100) / 100);
+        applyToParagraphs((block) => { block.style.lineHeight = value; });
+      }),
+      setTopSpace: (px) => fromPanelField(() => commitTopSpace(String(px))),
+      setBulletColor: (hex) => fromPanelField(() => applyBulletColor(hex)),
+      commit,
+      cancel: onCancel,
+    };
+  });
+  useLayoutEffect(() => {
+    const stable = Object.fromEntries(TEXT_EDIT_ACTION_KEYS.map((key) => [
+      key,
+      (...args: unknown[]) => (actionsRef.current?.[key] as ((...a: unknown[]) => void) | undefined)?.(...args),
+    ])) as unknown as TextEditActions;
+    setSessionActions(stable);
+    return () => setSessionActions(null);
+  }, [setSessionActions]);
 
   const initialHtml = element.richText || escapeHtml(element.text || '');
   const safeInitialHtml = useMemo(() => ({ __html: sanitizeRichText(initialHtml) }), [initialHtml]);
@@ -761,18 +981,7 @@ export function InlineTextEditor({
   const editorScreenLeft = box.x - box.offsetX;
   const editorScreenTop = box.y - box.offsetY;
 
-  return createPortal(
-    <>
-      {/* Backdrop to dim background and block interaction with other popups */}
-      <div
-        style={{
-          position: 'fixed',
-          inset: 0,
-          zIndex: 9999,
-          background: 'rgba(0, 0, 0, 0.3)',
-        }}
-        onClick={onCancel}
-      />
+  const toolbar = (
       <div
         ref={toolbarRef}
         role="toolbar"
@@ -902,24 +1111,29 @@ export function InlineTextEditor({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center gap-2 border-t border-ui-700 px-2 py-1.5">
-          <span className="mr-auto pl-1 text-[11px] text-gray-500">Ctrl+Enter to save · Esc to cancel</span>
-          <button
-            type="button"
-            className="h-7 rounded-md px-3 font-medium text-gray-300 hover:bg-overlay/[0.08] hover:text-gray-50"
-            onClick={onCancel}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="h-7 rounded-md bg-blue-600 px-3 font-semibold text-white hover:bg-blue-500"
-            onClick={commit}
-          >
-            Done
-          </button>
+        <div className="border-t border-ui-700 px-3 py-1.5 text-[11px] text-gray-500">
+          Click outside the text or press Esc to finish
         </div>
       </div>
+  );
+
+  return createPortal(
+    <>
+      {/* Dims the rest of the editor; clicking it saves the text (the
+          Properties panel sits above it, so its Text controls stay usable). */}
+      <div
+        data-text-edit-backdrop
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 9999,
+          background: 'rgba(0, 0, 0, 0.3)',
+        }}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={commit}
+      />
+      {/* With the Properties panel open, its Text section is the formatting box. */}
+      {!panelAttached && toolbar}
       <div
         style={{
           position: 'fixed',
@@ -944,6 +1158,8 @@ export function InlineTextEditor({
           aria-multiline="true"
           data-rich-text
           onInput={saveSelection}
+          onFocus={hideSelectionHighlight}
+          onBlur={showSelectionHighlight}
           onMouseUp={() => { saveSelection(); refreshFormats(); }}
           onKeyUp={() => { saveSelection(); refreshFormats(); }}
           onKeyDown={handleKeyDown}

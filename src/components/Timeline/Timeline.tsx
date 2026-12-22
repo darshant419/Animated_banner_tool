@@ -24,7 +24,7 @@ import {
   type ElementAnimationSegment,
 } from '../../utils/keyframes';
 import { buildTrackModel, type TrackModel, type TrackSegment } from './trackModel';
-import { MIN_ON_SCREEN, canSetStart, layerEndPatch, layerStartPatch } from '../../utils/layerLifetime';
+import { MIN_ON_SCREEN, canSetStart, entranceMovePatch, layerEndPatch, layerStartPatch } from '../../utils/layerLifetime';
 import {
   TIMELINE_KEY_STEP,
   TIMELINE_MIN_HEIGHT,
@@ -94,23 +94,81 @@ const GROUP_COLOR = '#a3a3c2';
 /** Indent of a group member's row in the layer list. */
 const GROUP_INDENT = 16;
 
+/** Inline rename box for a group or layer row: Enter or click away saves, Esc cancels. */
 const GroupNameInput = ({ value, onCommit, onCancel }: { value: string; onCommit: (v: string) => void; onCancel: () => void }) => {
   const [text, setText] = useState(value);
+  // Finish once: Esc must not be followed by a save when the box unmounts and blurs.
+  const done = useRef(false);
+  const finish = (save: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    if (save) onCommit(text);
+    else onCancel();
+  };
   return (
     <input
       autoFocus
       value={text}
       onChange={(e) => setText(e.target.value)}
-      onBlur={() => onCommit(text)}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={() => finish(true)}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === 'Enter') onCommit(text);
-        if (e.key === 'Escape') onCancel();
+        if (e.key === 'Enter') finish(true);
+        if (e.key === 'Escape') finish(false);
       }}
       className="flex-1 min-w-0 text-[11.5px] rounded px-1 py-0.5 focus:outline-none"
       style={{ background: 'rgb(var(--ui-800))', border: `1px solid ${ACCENT}`, color: 'rgb(var(--ui-50))' }}
+    />
+  );
+};
+
+const MIN_DURATION = 0.5;
+const MAX_DURATION = 60;
+
+/**
+ * Banner duration in seconds. Typing is free (the box may be empty or hold
+ * "0" for a moment); a valid duration applies as it is typed, and leaving the
+ * field or Enter settles the rest (clamped, or the old value back).
+ * ↑ / ↓ step by half a second.
+ */
+const DurationInput = ({ value, onChange }: { value: number; onChange: (v: number) => void }) => {
+  const [draft, setDraft] = useState<string | null>(null);
+  const clamp = (n: number) => Math.min(MAX_DURATION, Math.max(MIN_DURATION, n));
+  const finish = (raw: string) => {
+    const n = Number(raw.trim().replace(',', '.'));
+    if (raw.trim() !== '' && Number.isFinite(n) && clamp(n) !== value) onChange(clamp(n));
+    setDraft(null);
+  };
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label="Banner duration (seconds)"
+      data-duration-input
+      value={draft ?? String(value)}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        const n = Number(raw.trim().replace(',', '.'));
+        if (raw.trim() !== '' && Number.isFinite(n) && n === clamp(n) && n !== value) onChange(n);
+      }}
+      onBlur={(e) => finish(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') finish(e.currentTarget.value);
+        else if (e.key === 'Escape') setDraft(null);
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          setDraft(null);
+          onChange(clamp(Math.round((value + (e.key === 'ArrowUp' ? 0.5 : -0.5)) * 2) / 2));
+        }
+      }}
+      className="w-10 bg-transparent text-[11px] font-semibold font-mono focus:outline-none"
+      style={{ color: 'rgb(var(--ui-50))' }}
     />
   );
 };
@@ -159,6 +217,7 @@ export const Timeline: React.FC = () => {
   const selectedSet = useMemo(() => new Set(selection), [selection]);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
+  const [renamingLayer, setRenamingLayer] = useState<string | null>(null);
   // Front-most layer at the top, like the Layers panel; new layers appear first.
   const rows = useMemo(() => buildFrontFirstRows(elements, collapsedGroups), [elements, collapsedGroups]);
   const selectedGroupIds = useMemo(
@@ -215,13 +274,15 @@ export const Timeline: React.FC = () => {
   const dragSegmentRef = useRef<{
     elementId: string;
     segmentId: string;
-    type: 'move' | 'resize-end';
+    type: 'move' | 'move-entrance' | 'resize-end';
     startX: number;
     /** Value of the field the drag rewrites (delay / start), at drag start. */
     initialValue: number;
     initialDuration: number;
     /** The layer's cut (hideAt) at drag start: moving the entrance carries it along. */
     initialHideAt?: number;
+    /** The layer at drag start. */
+    base: DesignElement;
   } | null>(null);
   const endMarkerRef = useRef<{ pointerId: number } | null>(null);
 
@@ -669,10 +730,15 @@ export const Timeline: React.FC = () => {
     dragKfRef.current = null;
   };
 
+  /**
+   * `move` slides the segment; on the entrance that means the whole layer
+   * (the bar's body uses it). `move-entrance` (the entrance chip itself)
+   * slides only the entrance: the exit and any cut stay where they are.
+   */
   const startDragSegment = (
     el: DesignElement,
     segment: ElementAnimationSegment,
-    type: 'move' | 'resize-end',
+    type: 'move' | 'move-entrance' | 'resize-end',
   ) => (e: React.PointerEvent) => {
     e.stopPropagation(); e.preventDefault();
     selectElement(el.id);
@@ -694,6 +760,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
       initialValue,
       initialDuration: Math.max(0.1, segment.end - segment.start),
       initialHideAt: el.hideAt,
+      base: el,
     };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -708,7 +775,14 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
     if (!el) return;
     const deltaSeconds = (e.clientX - startX) / pps;
     const snap = (v: number) => Math.max(0, Math.round(v * 20) / 20);
-    if (type === 'move') {
+    if (type === 'move-entrance' && (segmentId === 'enter' || (segmentId === 'main' && !el.enterAnimation))) {
+      // Re-timed from the layer as it was when the drag began, so the exit's
+      // gap is worked out against its original start every move.
+      const base = dragSegmentRef.current.base;
+      updateElement(elementId, entranceMovePatch(base, snap(initialValue + deltaSeconds), totalDuration, segmentId === 'main'));
+      return;
+    }
+    if (type === 'move' || type === 'move-entrance') {
       // Every field is a delay/offset: apply the drag delta to its value at
       // drag start (the exit's delay is a gap after the entrance, not an
       // absolute time, so writing the absolute start made it jump).
@@ -980,7 +1054,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
     const blockHeight = half ? PILL_H / 2 : PILL_H;
     const common = {
       title: `${seg.label} · ${seg.start.toFixed(2)}s → ${seg.end.toFixed(2)}s\nDrag to re-time · Double-click to change it in the Animation Studio`,
-      onPointerDown: seg.id === 'hide' ? undefined : startDragSegment(el, seg, 'move'),
+      onPointerDown: seg.id === 'hide' ? undefined : startDragSegment(el, seg, seg.kind === 'enter' ? 'move-entrance' : 'move'),
       onDoubleClick: (e: React.MouseEvent) => {
         e.stopPropagation();
         selectElement(el.id);
@@ -1187,14 +1261,7 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
             title="Banner duration (seconds) — or drag the end marker on the ruler"
           >
             <Timer size={12} style={{ color: ACCENT }} />
-            <input
-              type="number"
-              min="0.5" max="60" step="0.5"
-              value={totalDuration}
-              onChange={(e) => setTotalDuration(Math.max(0.5, parseFloat(e.target.value) || 1))}
-              className="w-10 bg-transparent text-[11px] font-semibold font-mono focus:outline-none"
-              style={{ color: 'rgb(var(--ui-50))' }}
-            />
+            <DurationInput value={totalDuration} onChange={setTotalDuration} />
             <span style={{ color: 'rgb(var(--ui-300))' }}>s</span>
           </label>
         </div>
@@ -1480,7 +1547,9 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
               return (
                 <div
                   key={el.id}
+                  data-layer-row={el.id}
                   onClick={(e) => selectRow(row, e.shiftKey || e.ctrlKey || e.metaKey)}
+                  onDoubleClick={(e) => { e.stopPropagation(); setRenamingLayer(el.id); }}
                   onPointerDown={startRowDrag(row, i, 'left')}
                   onPointerMove={moveRowDrag}
                   onPointerUp={endRowDrag}
@@ -1499,9 +1568,25 @@ else if (segment.id === 'loop-main') initialValue = el.animationDelay ?? 0;
                   <span className="shrink-0 flex items-center justify-center" style={{ width: 16, color: isSelected ? color : 'rgb(var(--ui-300))' }}>
                     {layerIcon(el.type)}
                   </span>
-                  <span className="text-[11.5px] truncate flex-1" style={{ color: isSelected ? 'rgb(var(--ui-50))' : 'rgb(var(--ui-200))' }}>
-                    {elementLabel(el)}
-                  </span>
+                  {renamingLayer === el.id ? (
+                    <GroupNameInput
+                      value={elementLabel(el)}
+                      onCommit={(v) => {
+                        const name = v.replace(/\s+/g, ' ').trim();
+                        if (name !== elementLabel(el)) updateElement(el.id, { name: name || undefined });
+                        setRenamingLayer(null);
+                      }}
+                      onCancel={() => setRenamingLayer(null)}
+                    />
+                  ) : (
+                    <span
+                      className="text-[11.5px] truncate flex-1"
+                      style={{ color: isSelected ? 'rgb(var(--ui-50))' : 'rgb(var(--ui-200))' }}
+                      title={`${elementLabel(el)} — double-click to rename`}
+                    >
+                      {elementLabel(el)}
+                    </span>
+                  )}
                   {el.textAnimation && <Type size={10} className="shrink-0" style={{ color: '#f5b942' }} />}
 
                   <button

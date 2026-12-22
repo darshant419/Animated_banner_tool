@@ -42,3 +42,38 @@ export const layerEndPatch = (el: DesignElement, time: number, totalDuration: nu
     }
     return { hideAt: t > 0 && t < totalDuration - 0.005 ? t : undefined };
 };
+
+/**
+ * Moves only the entrance so it starts at `delay`: the exit stays where it is
+ * on the timeline (its delay is a gap after the entrance, so it is shortened
+ * or lengthened to match), and so does a cut (`hideAt`). The entrance stops
+ * where the exit (or the cut) begins. `lone` is a layer whose only preset is
+ * its main animation (it plays as the entrance, timed by both delays).
+ */
+export const entranceMovePatch = (
+    el: DesignElement,
+    delay: number,
+    totalDuration: number,
+    lone = false,
+): Partial<DesignElement> => {
+    const timing = (d: number): Partial<DesignElement> => (lone ? { enterDelay: d, animationDelay: d } : { enterDelay: d });
+    let next = round2(Math.max(0, delay));
+    const exit = getExitSegment(el, totalDuration);
+    if (exit) {
+        const moved = getExitSegment({ ...el, ...timing(next) }, totalDuration);
+        let exitDelay = (el.exitDelay || 0) + exit.start - (moved ? moved.start : exit.start);
+        if (exitDelay < 0) {
+            // Would run into the exit: stop right where the exit starts.
+            next = round2(Math.max(0, next + exitDelay));
+            exitDelay = 0;
+        }
+        return { ...timing(next), exitDelay: round2(exitDelay) };
+    }
+    if (typeof el.hideAt === 'number' && el.hideAt > 0) {
+        const entrance = getElementAnimationSegments(el, totalDuration).find((s) => s.id === (lone ? 'main' : 'enter'));
+        const length = entrance ? entrance.end - entrance.start : 0;
+        next = round2(Math.min(next, Math.max(0, el.hideAt - MIN_ON_SCREEN - length)));
+    }
+    return timing(next);
+};
+

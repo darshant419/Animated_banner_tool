@@ -343,3 +343,9 @@ label:has(input[type='radio']) {
 @media (prefers-reduced-motion: reduce) {
   .board-fade-in { animation: none; }
 }
+
+/* Words selected in the canvas text editor stay marked while the
+   Properties panel has focus (InlineTextEditor). */
+::highlight(text-edit-selection) {
+  background-color: rgba(59, 130, 246, 0.35);
+}

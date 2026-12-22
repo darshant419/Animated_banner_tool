@@ -76,7 +76,7 @@ export const ColorPresetPopover: React.FC<{
             role="dialog"
             aria-label={`${name} presets`}
             data-color-presets
-            className="fixed z-[1000] rounded-xl border border-ui-600 bg-ui-850 shadow-2xl p-3"
+            className="fixed z-[10010] rounded-xl border border-ui-600 bg-ui-850 shadow-2xl p-3"
             style={{ left, top, width: PANEL_WIDTH }}
         >
             <div className="flex items-center justify-between gap-2 mb-2">

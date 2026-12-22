@@ -19,6 +19,7 @@ import { getPiStripStyle, hasPiExtras } from '../../utils/bannerExport';
 import { buildBannerPackage, zipBannerPackage } from '../../utils/bannerPackage';
 import { buildClickTagPlanForElements, linkKey } from '../../utils/bannerExport';
 import { sanitizeRichText } from '../../utils/richText';
+import { useTextEditSession } from '../../store/textEditSession';
 import { getTextAnimation } from '../../utils/textAnimations';
 import { TextAnimationLayer, type TextAnimationSeeker } from './TextAnimationLayer';
 import { getKonvaFillProps, getLineDash } from '../../utils/shapeFill';
@@ -1771,10 +1772,10 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
   };
 
   // Inline text editing (double-click a text element on canvas).
-  const startEditText = useCallback((id: string) => {
-    if (!isActive || isPlaying) return;
+  const startEditText = useCallback((id: string): boolean => {
+    if (!isActive || isPlaying) return false;
     const el = elements.find((e) => e.id === id);
-    if (!el || el.locked) return;
+    if (!el || el.locked) return false;
     // The editor sits on the text exactly as it is drawn right now (a
     // keyframe pose at the playhead can differ from the layer's own x/y).
     const node = nodeRefs.current.get(id);
@@ -1790,7 +1791,22 @@ const BoardStage: React.FC<BoardStageProps> = ({ board, isActive, zoom, register
         }
       : undefined;
     setEditingText({ id, pose });
+    return true;
   }, [isActive, isPlaying, elements]);
+
+  // A Properties panel control that needs the text editor (superscript,
+  // lists …) used on the whole text box: open the editor on that layer; it
+  // selects all of the text and runs the control (InlineTextEditor).
+  const startEditTextRef = useRef(startEditText);
+  useLayoutEffect(() => { startEditTextRef.current = startEditText; });
+  useEffect(() => {
+    if (!isActive) return;
+    return useTextEditSession.subscribe((state, prev) => {
+      const pending = state.pendingEdit;
+      if (!pending || pending === prev.pendingEdit || state.editingId === pending.id) return;
+      if (!startEditTextRef.current(pending.id)) state.clearPendingEdit();
+    });
+  }, [isActive]);
 
   // On-canvas ISI editor (double-click the ISI tray).
   const startEditISI = useCallback((id: string) => {

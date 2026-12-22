@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DesignElement } from '../store/designStore';
 import { buildTrackModel } from '../components/Timeline/trackModel';
 import { getElementAnimationSegments, getElementBaseState, getElementKeyframes, samplePoseAt } from './keyframes';
-import { canSetStart, layerEndPatch, layerStartPatch } from './layerLifetime';
+import { canSetStart, entranceMovePatch, layerEndPatch, layerStartPatch } from './layerLifetime';
 import { shiftElementTiming } from './layerGroups';
 
 const rect = (extra: Partial<DesignElement> = {}): DesignElement =>
@@ -83,3 +83,50 @@ describe('dragging the ends of a layer', () => {
         expect(shiftElementTiming(rect({ showAt: 1, hideAt: 4 }), -1)).toMatchObject({ showAt: undefined, hideAt: 3 });
     });
 });
+
+describe('dragging only the entrance', () => {
+    const layer = (over: Partial<DesignElement> = {}): DesignElement => ({
+        id: 'm', type: 'rect', x: 100, y: 100, width: 50, height: 50,
+        enterAnimation: 'fade-in-bottom', animationDuration: 1, enterDelay: 1,
+        exitAnimation: 'slide-out-top', exitDelay: 4,
+        ...over,
+    } as DesignElement);
+    const seg = (el: DesignElement, id: string) => getElementAnimationSegments(el, 10).find((s) => s.id === id)!;
+
+    it('moves the entrance and leaves the exit where it is', () => {
+        const el = layer();
+        const exitBefore = seg(el, 'exit');
+        const moved = { ...el, ...entranceMovePatch(el, 2.5, 10) };
+        expect(seg(moved, 'enter').start).toBeCloseTo(2.5, 6);
+        expect(seg(moved, 'exit').start).toBeCloseTo(exitBefore.start, 6);
+        expect(seg(moved, 'exit').end).toBeCloseTo(exitBefore.end, 6);
+        // Earlier works too: the gap before the exit grows.
+        const earlier = { ...el, ...entranceMovePatch(el, 0, 10) };
+        expect(seg(earlier, 'enter').start).toBe(0);
+        expect(seg(earlier, 'exit').start).toBeCloseTo(exitBefore.start, 6);
+    });
+
+    it('stops where the exit starts', () => {
+        const el = layer();
+        const moved = { ...el, ...entranceMovePatch(el, 9, 10) };
+        expect(moved.exitDelay).toBe(0);
+        expect(seg(moved, 'enter').end).toBeCloseTo(seg(el, 'exit').start, 6);
+        expect(seg(moved, 'exit').start).toBeCloseTo(seg(el, 'exit').start, 6);
+    });
+
+    it('keeps a cut where it is, and the entrance before it', () => {
+        const el = layer({ exitAnimation: undefined, exitDelay: undefined, hideAt: 6 });
+        expect(entranceMovePatch(el, 3, 10)).toEqual({ enterDelay: 3 });
+        expect(entranceMovePatch(el, 8, 10).enterDelay).toBeCloseTo(6 - 0.1 - 1, 6);
+    });
+
+    it('moves a lone main animation by both of its delays', () => {
+        const el = layer({ enterAnimation: undefined, animation: 'fade-in-bottom', animationDelay: 1, enterDelay: undefined });
+        const exitBefore = seg(el, 'exit').start;
+        const patch = entranceMovePatch(el, 2, 10, true);
+        expect(patch.enterDelay).toBe(2);
+        expect(patch.animationDelay).toBe(2);
+        expect(seg({ ...el, ...patch }, 'exit').start).toBeCloseTo(exitBefore, 6);
+    });
+});
+

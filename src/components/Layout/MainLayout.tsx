@@ -413,7 +413,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ mode, onChangeMode }) =>
                             style={{ transitionDuration: `${PANEL_SLIDE_MS}ms`, transitionTimingFunction: PANEL_SLIDE_EASE }}
                             aria-hidden={!propsOpen}
                         >
-                            <PropertiesPanel />
+                            <PropertiesPanel docked={false} />
                         </div>
                     </>
                 )}

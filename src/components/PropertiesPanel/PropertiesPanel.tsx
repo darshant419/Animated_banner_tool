@@ -21,7 +21,7 @@ import {
 import {
     ArrowUp, ArrowDown, ChevronsUp, ChevronsDown, Copy, Trash2,
     AlignLeft, AlignCenter, AlignRight,
-    Bold, Italic, Underline, Link as LinkIcon, Sparkles, Upload, ExternalLink, RotateCcw, RotateCw,
+    Bold, Italic, Link as LinkIcon, Sparkles, Upload, ExternalLink, RotateCcw, RotateCw,
     Lock, LockOpen, Proportions, Crop, X, Maximize2, Minimize2, ClipboardCopy, Replace,
     Type, Image as ImageIcon, Square, Circle, Minus, Shapes, ScrollText, SeparatorHorizontal, Video, Code2, LayoutTemplate,
 } from 'lucide-react';
@@ -34,6 +34,8 @@ import { DEFAULT_TEXT_SHADOW, TEXT_SHADOW_PRESETS, getOriginalRatioHeight, isAsp
 import { ShadowControls } from './ShadowControls';
 import { SpinControls } from './SpinControls';
 import { LayerNameField } from './LayerNameField';
+import { TextSection } from './TextSection';
+import { useTextEditSession } from '../../store/textEditSession';
 import { applyCrop, isCropped } from '../../utils/imageCrop';
 import { changePivotKeepingBox, cornerToPivot, getBoxCorner, resizeKeepingCorner } from '../../utils/boxPosition';
 import { canSetStart, getExitSegment, layerEndPatch, layerStartPatch } from '../../utils/layerLifetime';
@@ -156,7 +158,6 @@ const ISI_FONTS = [
     { value: "'Comic Sans MS', cursive", label: 'Comic Sans MS' },
 ];
 
-const TEXT_FONTS = ['Arial', 'Times New Roman', 'Courier New', 'Verdana', 'Georgia', 'Impact', 'Comic Sans MS'];
 
 type Tab = 'design' | 'animate' | 'link';
 
@@ -200,7 +201,16 @@ const SidesField: React.FC<{
     </Grid>
 );
 
-export const PropertiesPanel: React.FC = () => {
+/**
+ * `docked`: the panel sits beside the canvas (wide screens). Only then is it
+ * the formatting box of text being edited on the canvas; the slide-over
+ * panel of narrower screens is hidden behind the editing dim, so the editor
+ * keeps its own floating box there.
+ */
+export const PropertiesPanel: React.FC<{ docked?: boolean }> = ({ docked = true }) => {
+    // The text layer being edited on the canvas (its formatting shows here).
+    const sessionEditingId = useTextEditSession((s) => s.editingId);
+    const textEditingId = docked ? sessionEditingId : null;
     const {
         elements,
         selectedId,
@@ -245,6 +255,24 @@ export const PropertiesPanel: React.FC = () => {
     const [isiMarginExpanded, setIsiMarginExpanded] = React.useState(false);
 
     const selectedElement = elements.find(el => el.id === selectedId);
+
+    // While the layer shown here is the text being edited on the canvas, the
+    // Text section below is its formatting box: the canvas editor then shows
+    // no box of its own.
+    const panelShowsEditedText = !!textEditingId && selectedIds.length < 2 && selectedElement?.id === textEditingId;
+    const setTextPanelAttached = useTextEditSession((s) => s.setPanelAttached);
+    React.useLayoutEffect(() => {
+        if (!panelShowsEditedText) return;
+        setTextPanelAttached(true);
+        return () => setTextPanelAttached(false);
+    }, [panelShowsEditedText, setTextPanelAttached]);
+    // Editing text opens the Design tab (its Text section has the controls)
+    // and stays there afterwards.
+    const [tabFollowsTextEdit, setTabFollowsTextEdit] = React.useState(false);
+    if (panelShowsEditedText !== tabFollowsTextEdit) {
+        setTabFollowsTextEdit(panelShowsEditedText);
+        if (panelShowsEditedText && tab !== 'design') setTab('design');
+    }
 
     // Every link on this artboard resolved against clickTag1..3 — exactly the
     // plan the exported banner uses, so the panel can show what will ship.
@@ -529,6 +557,10 @@ export const PropertiesPanel: React.FC = () => {
 
     /* =========================================================== element */
     const el = selectedElement;
+    const editingThisText = textEditingId === el.id;
+    // While its text is edited on the canvas, the Design tab's Text section is
+    // the formatting box, so that tab shows.
+    const shownTab: Tab = editingThisText ? 'design' : tab;
     const info = TYPE_INFO[el.type] || { label: el.type, icon: <Shapes size={15} /> };
     const defaultName = `${info.label} ${el.id.slice(-4)}`;
     const isText = el.type === 'text';
@@ -741,54 +773,7 @@ export const PropertiesPanel: React.FC = () => {
 
             {isText && (
                 <>
-                    <Section id="text" title="Text">
-                        <textarea
-                            value={el.text || ''}
-                            onChange={(e) => update({ text: e.target.value, richText: undefined })}
-                            aria-label="Text content"
-                            rows={3}
-                            className={`${fieldBase} h-auto min-h-[64px] px-2.5 py-2 leading-relaxed resize-y`}
-                        />
-                        <SelectField label="Font" value={el.fontFamily || 'Arial'} onChange={(v) => handleChange('fontFamily', v)}>
-                            {TEXT_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
-                            <optgroup label="Web Fonts">
-                                {WEB_FONTS.map((f) => (
-                                    <option key={f.family} value={f.value} style={{ fontFamily: f.value }}>{f.family}</option>
-                                ))}
-                            </optgroup>
-                        </SelectField>
-                        <Grid>
-                            <NumberField label="Size" min={1} suffix="px" value={el.fontSize || 20} onChange={(v) => v !== undefined && handleChange('fontSize', v)} />
-                            <ColorField label="Color" aria-label="Text color" value={el.fill || '#000000'} onChange={(v) => handleChange('fill', v)} />
-                        </Grid>
-                        <div className="grid grid-cols-[auto_1fr] gap-2">
-                            <ToggleGroup>
-                                <ToggleButton active={el.fontWeight === 'bold'} title="Bold" onClick={() => handleChange('fontWeight', el.fontWeight === 'bold' ? 'normal' : 'bold')}>
-                                    <Bold size={14} />
-                                </ToggleButton>
-                                <ToggleButton active={el.fontStyle === 'italic'} title="Italic" onClick={() => handleChange('fontStyle', el.fontStyle === 'italic' ? 'normal' : 'italic')}>
-                                    <Italic size={14} />
-                                </ToggleButton>
-                                <ToggleButton active={el.textDecoration === 'underline'} title="Underline" onClick={() => handleChange('textDecoration', el.textDecoration === 'underline' ? 'none' : 'underline')}>
-                                    <Underline size={14} />
-                                </ToggleButton>
-                            </ToggleGroup>
-                            <Segmented<'left' | 'center' | 'right'>
-                                ariaLabel="Text alignment"
-                                value={(el.textAlign as 'left' | 'center' | 'right') || 'left'}
-                                onChange={(v) => handleChange('textAlign', v)}
-                                options={[
-                                    { value: 'left', icon: <AlignLeft size={14} />, title: 'Align left' },
-                                    { value: 'center', icon: <AlignCenter size={14} />, title: 'Align center' },
-                                    { value: 'right', icon: <AlignRight size={14} />, title: 'Align right' },
-                                ]}
-                            />
-                        </div>
-                        <Grid>
-                            <NumberField label="Letter spacing" step={0.5} suffix="px" value={el.letterSpacing || 0} onChange={(v) => handleChange('letterSpacing', v ?? 0)} />
-                            <NumberField label="Line height" step={0.1} min={0.1} value={el.lineHeight || 1.2} onChange={(v) => v !== undefined && handleChange('lineHeight', v)} />
-                        </Grid>
-                    </Section>
+                    <TextSection element={el} update={update} editing={editingThisText} />
 
                     <Section id="text-appearance" title="Appearance">
                         <SliderField label="Opacity" value={el.opacity ?? 100} min={0} max={100} unit="%" onChange={(v) => handleChange('opacity', v)} />
@@ -1510,7 +1495,12 @@ export const PropertiesPanel: React.FC = () => {
     );
 
     return (
-        <aside data-properties-panel className="w-72 sm:w-80 bg-ui-850 border-l border-ui-600 flex flex-col min-h-0 z-10">
+        <aside
+            data-properties-panel
+            // While its text is edited on the canvas the panel sits above the
+            // dimmed editor, so the formatting controls in it stay usable.
+            className={`w-72 sm:w-80 bg-ui-850 border-l border-ui-600 flex flex-col min-h-0 ${editingThisText ? 'relative z-[10002]' : 'z-10'}`}
+        >
             <header className="shrink-0 border-b border-ui-700/70">
                 {/* The name gets the panel's full width (wrapping onto more
                     lines when long); the layer actions sit under it. */}
@@ -1535,7 +1525,7 @@ export const PropertiesPanel: React.FC = () => {
                     </div>
                 </div>
                 <PanelTabs<Tab>
-                    value={tab}
+                    value={shownTab}
                     onChange={setTab}
                     tabs={[
                         { value: 'design', label: 'Design' },
@@ -1544,10 +1534,10 @@ export const PropertiesPanel: React.FC = () => {
                     ]}
                 />
             </header>
-            <div className="flex-1 overflow-y-auto overflow-x-hidden" key={tab}>
-                {tab === 'design' && designTab}
-                {tab === 'animate' && animateTab}
-                {tab === 'link' && linkTab}
+            <div className="flex-1 overflow-y-auto overflow-x-hidden" key={shownTab}>
+                {shownTab === 'design' && designTab}
+                {shownTab === 'animate' && animateTab}
+                {shownTab === 'link' && linkTab}
             </div>
         </aside>
     );
