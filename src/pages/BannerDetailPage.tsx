@@ -18,6 +18,7 @@ import {
     MonitorPlay,
 } from 'lucide-react';
 import { DashboardShell } from '../components/Shell/DashboardShell';
+import { useAccess } from '../access/useAccess';
 import { SaveTemplateDialog, type SaveTemplateValues } from '../components/Templates/SaveTemplateDialog';
 import {
     deleteProject,
@@ -33,6 +34,7 @@ import { buildClickTagPlan, collectLinkSources, isSafeLinkUrl, linkKey, normaliz
 import { navigate } from '../router/hashRouter';
 import { UNASSIGNED, UNASSIGNED_KEY, bannerTypeLabel, brandLabel } from '../services/projectFolders';
 import { formatDateTime } from '../utils/format';
+import { creatorName } from '../utils/creatorLabel';
 
 interface BannerDetailPageProps {
     /** Project id from the `#/banners/:id` route. */
@@ -45,6 +47,7 @@ interface BannerDetailPageProps {
  * images that belong to it.
  */
 export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
+    const { canDeleteBanner } = useAccess();
     const [project, setProject] = useState<FirebaseProject | null>(null);
     const [loading, setLoading] = useState(true);
     const [notFound, setNotFound] = useState(false);
@@ -440,13 +443,15 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                         >
                             <Copy size={13} /> Duplicate
                         </button>
-                        <button
-                            onClick={handleDelete}
-                            disabled={actionLoading}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-ui-600 text-gray-300 hover:border-red-500/60 hover:text-red-400 transition disabled:opacity-40"
-                        >
-                            <Trash2 size={13} /> Delete
-                        </button>
+                        {canDeleteBanner(project) && (
+                            <button
+                                onClick={handleDelete}
+                                disabled={actionLoading}
+                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-ui-600 text-gray-300 hover:border-red-500/60 hover:text-red-400 transition disabled:opacity-40"
+                            >
+                                <Trash2 size={13} /> Delete
+                            </button>
+                        )}
                     </div>
                 </div>
 
@@ -519,6 +524,7 @@ export const BannerDetailPage: React.FC<BannerDetailPageProps> = ({ id }) => {
                                     ['Canvas', `${project.canvasWidth} × ${project.canvasHeight}px`],
                                     ['Duration', `${project.totalDuration}s (${project.loop ? 'loops' : 'plays once'})`],
                                     ['Background', project.canvasBackground],
+                                    ...(project.createdById ? [['Created by', creatorName(project)]] : []),
                                     ['Created', formatDateTime(project.createdAt)],
                                     ['Updated', formatDateTime(project.updatedAt)],
                                     ['Version', `v${project.version}`],

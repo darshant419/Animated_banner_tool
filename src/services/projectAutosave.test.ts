@@ -152,6 +152,218 @@ describe('project auto-save', () => {
         expect(save).toHaveBeenCalledTimes(1);
     });
 
+    describe('tracking for sign-out', () => {
+        const deferred = <T,>() => {
+            let resolve!: (v: T) => void;
+            const promise = new Promise<T>((res) => {
+                resolve = res;
+            });
+            return { promise, resolve };
+        };
+
+        it('keeps the flush queued by stop() pending until it settles', async () => {
+            vi.resetModules();
+            const { trackSave, waitForPendingSaves } = await import('./pendingSaves');
+            const first = deferred<string>();
+            const second = deferred<string>();
+            const save = vi
+                .fn<(payload: ProjectSavePayload) => Promise<string>>()
+                .mockReturnValueOnce(first.promise)
+                .mockReturnValueOnce(second.promise);
+            const { stop } = setup({ save, track: trackSave });
+
+            useDesignStore.getState().addElement(rect('a'));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(save).toHaveBeenCalledTimes(1);
+            useDesignStore.getState().addElement(rect('b'));
+            stop();
+
+            let done = false;
+            const wait = waitForPendingSaves(10000).then((v) => {
+                done = v;
+                return v;
+            });
+            first.resolve('p1');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(save).toHaveBeenCalledTimes(2);
+            expect(done).toBe(false);
+            second.resolve('p1');
+            await expect(wait).resolves.toBe(true);
+        });
+
+        it('keeps a save pending while its thumbnail is still being captured', async () => {
+            vi.resetModules();
+            const { trackSave, waitForPendingSaves } = await import('./pendingSaves');
+            const capture = deferred<string | null>();
+            const { controller, save, stop } = setup({
+                track: trackSave,
+                captureThumbnail: () => capture.promise,
+                uploadThumbnail: async () => 'https://thumb',
+            });
+
+            void controller.saveNow({ thumbnail: 'force' });
+            let finished = false;
+            const wait = waitForPendingSaves(10000).then((v) => {
+                finished = true;
+                return v;
+            });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(finished).toBe(false);
+            expect(save).not.toHaveBeenCalled();
+
+            capture.resolve('data:image/png;base64,AAA');
+            await expect(wait).resolves.toBe(true);
+            expect(save).toHaveBeenCalledTimes(1);
+            stop();
+        });
+
+        it('reports a refused flush after it has settled', async () => {
+            vi.resetModules();
+            const { trackSave, waitForPendingSaves } = await import('./pendingSaves');
+            const save = vi
+                .fn<(payload: ProjectSavePayload) => Promise<string>>()
+                .mockRejectedValue(Object.assign(new Error('denied'), { code: 'permission-denied' }));
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const { stop } = setup({ save, track: trackSave });
+            useDesignStore.getState().addElement(rect('a'));
+            stop();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(save).toHaveBeenCalledTimes(1);
+            await expect(waitForPendingSaves(10000)).resolves.toBe(false);
+            errorSpy.mockRestore();
+        });
+    });
+
+    describe('lost permission', () => {
+        it('lets the next banner auto-save after one was refused', async () => {
+            const save = vi
+                .fn<(payload: ProjectSavePayload) => Promise<string>>()
+                .mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'permission-denied' }))
+                .mockResolvedValue('ok');
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const { stop } = setup({ save });
+            useDesignStore.getState().addElement(rect('a'));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(save).toHaveBeenCalledTimes(1);
+
+            openProject('p2');
+            await vi.advanceTimersByTimeAsync(0);
+            const before = save.mock.calls.length;
+            useDesignStore.getState().addElement(rect('x'));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(save.mock.calls.length).toBe(before + 1);
+            expect(save.mock.calls[before][0].id).toBe('p2');
+            errorSpy.mockRestore();
+            stop();
+        });
+
+        const DENIED = 'You no longer have permission to save this banner. Your latest changes are not saved.';
+        const denied = () => Object.assign(new Error('denied'), { code: 'permission-denied' });
+
+        it('stops with a clear message, keeps the edits unsaved and does not retry', async () => {
+            const save = vi.fn<(payload: ProjectSavePayload) => Promise<string>>().mockRejectedValue(denied());
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const { stop } = setup({ save });
+
+            useDesignStore.getState().addElement(rect('a'));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(save).toHaveBeenCalledTimes(1);
+            expect(useDesignStore.getState().saveError).toBe(DENIED);
+            expect(useDesignStore.getState().hasUnsavedChanges).toBe(true);
+
+            useDesignStore.getState().addElement(rect('b'));
+            await vi.advanceTimersByTimeAsync(60000);
+            expect(save).toHaveBeenCalledTimes(1);
+            expect(useDesignStore.getState().saveError).toBe(DENIED);
+            expect(useDesignStore.getState().hasUnsavedChanges).toBe(true);
+            errorSpy.mockRestore();
+            stop();
+        });
+
+        it('recovers on a manual save, after which edits auto-save again', async () => {
+            const save = vi
+                .fn<(payload: ProjectSavePayload) => Promise<string>>()
+                .mockRejectedValueOnce(denied())
+                .mockResolvedValue('p1');
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const { controller, stop } = setup({ save });
+
+            useDesignStore.getState().addElement(rect('a'));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(save).toHaveBeenCalledTimes(1);
+
+            await expect(controller.saveNow()).resolves.toBe(true);
+            expect(save).toHaveBeenCalledTimes(2);
+            expect(useDesignStore.getState().saveError).toBeNull();
+            expect(useDesignStore.getState().hasUnsavedChanges).toBe(false);
+
+            useDesignStore.getState().addElement(rect('b'));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(save).toHaveBeenCalledTimes(3);
+            errorSpy.mockRestore();
+            stop();
+        });
+
+        it('resume() saves pending edits after a refusal, and does nothing otherwise', async () => {
+            const save = vi
+                .fn<(payload: ProjectSavePayload) => Promise<string>>()
+                .mockRejectedValueOnce(denied())
+                .mockResolvedValue('p1');
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const { controller, stop } = setup({ save });
+
+            await expect(controller.resume()).resolves.toBe(true);
+            expect(save).not.toHaveBeenCalled();
+
+            useDesignStore.getState().addElement(rect('a'));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(controller.isBlocked()).toBe(true);
+
+            await expect(controller.resume()).resolves.toBe(true);
+            expect(save).toHaveBeenCalledTimes(2);
+            expect(controller.isBlocked()).toBe(false);
+            expect(useDesignStore.getState().saveError).toBeNull();
+            expect(useDesignStore.getState().hasUnsavedChanges).toBe(false);
+
+            await expect(controller.resume()).resolves.toBe(true);
+            expect(save).toHaveBeenCalledTimes(2);
+            errorSpy.mockRestore();
+            stop();
+        });
+
+        it('skips the thumbnail when the person cannot write', async () => {
+            const captureThumbnail = vi.fn(async () => 'data:image/png;base64,AAA');
+            const uploadThumbnail = vi.fn(async () => 'https://cdn.example.com/thumb.webp');
+            const save = vi.fn<(payload: ProjectSavePayload) => Promise<string>>().mockRejectedValue(denied());
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const { controller, stop } = setup({ save, captureThumbnail, uploadThumbnail, canWrite: () => false });
+
+            await expect(controller.saveNow({ thumbnail: 'force' })).resolves.toBe(false);
+            expect(captureThumbnail).not.toHaveBeenCalled();
+            expect(uploadThumbnail).not.toHaveBeenCalled();
+            expect(save).toHaveBeenCalledTimes(1);
+            errorSpy.mockRestore();
+            stop();
+        });
+
+        it('still retries a network error as before', async () => {
+            const save = vi
+                .fn<(payload: ProjectSavePayload) => Promise<string>>()
+                .mockRejectedValueOnce(Object.assign(new Error('offline'), { code: 'unavailable' }))
+                .mockResolvedValue('p1');
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const { stop } = setup({ save });
+
+            useDesignStore.getState().addElement(rect('a'));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(useDesignStore.getState().saveError).toMatch(/failed/i);
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(save).toHaveBeenCalledTimes(2);
+            errorSpy.mockRestore();
+            stop();
+        });
+    });
+
     it('shows an error and retries a failed save', async () => {
         const save = vi
             .fn<(payload: ProjectSavePayload) => Promise<string>>()

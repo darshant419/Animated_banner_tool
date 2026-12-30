@@ -20,6 +20,8 @@ import {
 import { DashboardShell } from '../components/Shell/DashboardShell';
 import { TemplateThumb } from '../components/Templates/TemplateThumb';
 import { MoveProjectDialog } from '../components/Projects/MoveProjectDialog';
+import { LoadError } from '../components/Projects/LoadError';
+import { useAccess } from '../access/useAccess';
 import {
     deleteProject,
     listProjects,
@@ -46,6 +48,7 @@ import { isFirebaseConfigured } from '../services/firebase';
 import { navigate } from '../router/hashRouter';
 import { useHashRoute } from '../router/useHashRoute';
 import { formatRelativeTime } from '../utils/format';
+import { CreatorBadge } from '../components/Projects/CreatorBadge';
 
 /** Where the browser is: banner type → client → branded / unbranded. */
 interface Scope {
@@ -89,10 +92,12 @@ const newProjectRoute = (scope: Scope) => {
  * Each project opens its own page; "Edit" opens its canvas board.
  */
 export const BannersPage: React.FC = () => {
+    const { canDeleteBanner } = useAccess();
     const { query } = useHashRoute();
     const scope = scopeFromQuery(query);
     const [projects, setProjects] = useState<ProjectSummary[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadFailed, setLoadFailed] = useState(false);
     const [search, setSearch] = useState('');
     const [actionLoading, setActionLoading] = useState<string | null>(null);
     const [moving, setMoving] = useState<ProjectSummary | null>(null);
@@ -103,10 +108,12 @@ export const BannersPage: React.FC = () => {
 
     const fetchProjects = async () => {
         setLoading(true);
+        setLoadFailed(false);
         try {
             setProjects(await listProjects());
         } catch (err) {
             console.error('Failed to load banners:', err);
+            setLoadFailed(true);
         } finally {
             setLoading(false);
         }
@@ -375,6 +382,8 @@ export const BannersPage: React.FC = () => {
                                 <Loader2 size={22} className="animate-spin" />
                                 <span className="text-sm">Loading banners...</span>
                             </div>
+                        ) : loadFailed ? (
+                            <LoadError onRetry={fetchProjects} className="mt-16" />
                         ) : (
                             <>
                                 {!searchTerm && folders.length > 0 && !showProjects && (
@@ -429,7 +438,7 @@ export const BannersPage: React.FC = () => {
                                                 busy={actionLoading === project.id}
                                                 showPath={!!searchTerm || scope.client === UNASSIGNED_KEY}
                                                 onDuplicate={(e) => handleDuplicate(e, project)}
-                                                onDelete={(e) => handleDelete(e, project)}
+                                                onDelete={canDeleteBanner(project) ? (e) => handleDelete(e, project) : undefined}
                                                 onMove={(e) => { e.stopPropagation(); setMoving(project); }}
                                             />
                                         ))}
@@ -458,7 +467,8 @@ interface ProjectCardProps {
     /** Show "Client · Branded" (search results, unassigned list). */
     showPath: boolean;
     onDuplicate: (e: React.MouseEvent) => void;
-    onDelete: (e: React.MouseEvent) => void;
+    /** Omitted when this person may not delete the banner. */
+    onDelete?: (e: React.MouseEvent) => void;
     onMove: (e: React.MouseEvent) => void;
 }
 
@@ -496,6 +506,7 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project, busy, showPath, onDu
                         <Clock size={10} /> {formatRelativeTime(project.updatedAt)}
                     </span>
                 </div>
+                <CreatorBadge project={project} className="mt-1.5" />
             </div>
 
             <div className="flex items-center gap-1 mt-3 pt-2 border-t border-overlay/5">
@@ -527,9 +538,11 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project, busy, showPath, onDu
                 <button onClick={onDuplicate} className="p-1.5 text-gray-400 hover:text-gray-50 hover:bg-overlay/10 rounded" title="Duplicate banner">
                     {busy ? <Loader2 size={13} className="animate-spin" /> : <Copy size={13} />}
                 </button>
-                <button onClick={onDelete} className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded" title="Delete banner">
-                    <Trash2 size={13} />
-                </button>
+                {onDelete && (
+                    <button onClick={onDelete} className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded" title="Delete banner">
+                        <Trash2 size={13} />
+                    </button>
+                )}
                 <ArrowUpRight size={13} className="text-gray-600 group-hover:text-red-400 ml-1" />
             </div>
         </div>

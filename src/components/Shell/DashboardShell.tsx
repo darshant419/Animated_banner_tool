@@ -1,8 +1,10 @@
-import React from 'react';
-import { Layout, Home, Images, LayoutTemplate, FolderOpen } from 'lucide-react';
+import React, { useState } from 'react';
+import { Layout, Home, Images, LayoutTemplate, FolderOpen, LogOut, Users } from 'lucide-react';
 import { navigate } from '../../router/hashRouter';
 import { FirebaseStatusBanner } from './FirebaseStatusBanner';
 import { ThemeToggle } from '../../theme/ThemeToggle';
+import { useAccess } from '../../access/useAccess';
+import { confirmSignOutAnyway, signOutSafely } from '../../access/session';
 
 interface DashboardShellProps {
     /** Current route path, used to highlight the active nav item. */
@@ -17,6 +19,8 @@ const NAV_ITEMS = [
     { label: 'Images', path: '/images', icon: Images },
 ];
 
+const PEOPLE_ITEM = { label: 'People', path: '/people', icon: Users };
+
 const isActive = (activePath: string, itemPath: string): boolean => {
     if (itemPath === '/') return activePath === '/';
     return activePath === itemPath || activePath.startsWith(`${itemPath}/`);
@@ -28,6 +32,19 @@ const isActive = (activePath: string, itemPath: string): boolean => {
  * layout: brand, primary navigation and a "create" call to action.
  */
 export const DashboardShell: React.FC<DashboardShellProps> = ({ activePath, children }) => {
+    const { member, localMode, direct, can } = useAccess();
+    const navItems = can('people.manage') && !localMode ? [...NAV_ITEMS, PEOPLE_ITEM] : NAV_ITEMS;
+    const showAccount = !localMode && !!member;
+    const [signingOut, setSigningOut] = useState(false);
+    const handleSignOut = async () => {
+        setSigningOut(true);
+        try {
+            await signOutSafely(confirmSignOutAnyway);
+        } finally {
+            setSigningOut(false);
+        }
+    };
+
     return (
         <div className="min-h-screen bg-ui-750 text-gray-100 flex flex-col">
             <FirebaseStatusBanner />
@@ -47,7 +64,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({ activePath, chil
                 </button>
 
                 <nav className="flex items-center gap-1 min-w-0 overflow-x-auto p-1 rounded-xl bg-overlay/[0.03] border border-overlay/[0.06]" style={{ scrollbarWidth: 'none' }}>
-                    {NAV_ITEMS.map((item) => {
+                    {navItems.map((item) => {
                         const Icon = item.icon;
                         const active = isActive(activePath, item.path);
                         return (
@@ -69,7 +86,27 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({ activePath, chil
                 </nav>
 
                 <div className="flex-1" />
+                {showAccount && (
+                    <span
+                        className="hidden sm:block text-xs font-medium text-gray-300 truncate max-w-[12rem]"
+                        title={member.email}
+                    >
+                        {member.name}
+                    </span>
+                )}
                 <ThemeToggle />
+                {showAccount && !direct && (
+                    <button
+                        type="button"
+                        onClick={() => void handleSignOut()}
+                        disabled={signingOut}
+                        className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-300 bg-overlay/[0.06] hover:bg-overlay/[0.1] hover:text-gray-50 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                        title="Sign out"
+                    >
+                        <LogOut size={14} />
+                        <span className="hidden sm:inline">{signingOut ? 'Signing out…' : 'Sign out'}</span>
+                    </button>
+                )}
             </header>
 
             <main className="flex-1 min-h-0">{children}</main>

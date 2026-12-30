@@ -1,5 +1,6 @@
 import type { AppMode } from '../components/ModeSelect/ModeSelect';
 import type { DesignState } from '../store/designStore';
+import { isPermissionDenied } from './firebaseErrors';
 import { buildProjectPayload, hasDesignChanged, type ProjectSavePayload } from './bannerProjects';
 
 /**
@@ -25,6 +26,8 @@ export interface AutosaveDeps {
     uploadThumbnail?: (dataUrl: string, projectId: string) => Promise<string>;
     /** False while capturing would disturb the user (dragging, playing, typing). */
     canCaptureThumbnail?: () => boolean;
+    /** False while a save would be refused for lack of access; the thumbnail is then skipped. */
+    canWrite?: () => boolean;
     /** Pause after the last edit before saving. */
     delayMs?: number;
     /** Longest an edit waits while the user keeps editing without a pause. */
@@ -34,6 +37,11 @@ export interface AutosaveDeps {
     /** Minimum time between automatic thumbnail refreshes. */
     thumbnailIntervalMs?: number;
     now?: () => number;
+    /**
+     * Records every queued save (including thumbnail work and the flush when the
+     * editor closes) from the moment it is queued; a rejection means it failed.
+     */
+    track?: <T>(work: Promise<T>) => Promise<T>;
 }
 
 export interface ProjectAutosave {
@@ -43,12 +51,21 @@ export interface ProjectAutosave {
     saveNow: (options?: { thumbnail?: ThumbnailMode }) => Promise<boolean>;
     /** True when there are edits that have not been written yet. */
     isDirty: () => boolean;
+    /** True after a permission refusal, until a save succeeds. */
+    isBlocked: () => boolean;
+    /**
+     * Access came back: saves pending edits if auto-save stopped on a refusal.
+     * Resolves true when there was nothing to do.
+     */
+    resume: () => Promise<boolean>;
 }
 
 export const AUTOSAVE_DELAY_MS = 1500;
 export const AUTOSAVE_MAX_WAIT_MS = 10000;
 export const AUTOSAVE_RETRY_MS = 10000;
 export const THUMBNAIL_INTERVAL_MS = 30000;
+export const PERMISSION_LOST_MESSAGE =
+    'You no longer have permission to save this banner. Your latest changes are not saved.';
 
 export const createProjectAutosave = (deps: AutosaveDeps): ProjectAutosave => {
     const delayMs = deps.delayMs ?? AUTOSAVE_DELAY_MS;
@@ -66,12 +83,21 @@ export const createProjectAutosave = (deps: AutosaveDeps): ProjectAutosave => {
     let queue: Promise<unknown> = Promise.resolve();
     let running = 0;
     let lastThumbnailAt = 0;
+    /** Firebase refused a save for lack of permission: no automatic saves until a manual one works. */
+    let blocked = false;
 
     const isDirty = () => revision > savedRevision;
 
     const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
         const run = queue.then(task);
         queue = run.then(() => undefined, () => undefined);
+        // A save that resolves false failed; report it to the tracker as a rejection.
+        deps.track?.(
+            run.then((result) => {
+                if (result === false) throw new Error('Save failed');
+                return result;
+            }),
+        );
         return run;
     };
 
@@ -82,12 +108,13 @@ export const createProjectAutosave = (deps: AutosaveDeps): ProjectAutosave => {
 
     const schedule = (delay: number) => {
         clearTimer();
+        if (blocked) return;
         const t = now();
         if (firstPendingAt === null) firstPendingAt = t;
         const wait = Math.max(0, Math.min(delay, firstPendingAt + maxWaitMs - t));
         timer = setTimeout(() => {
             timer = null;
-            void saveNow();
+            void save();
         }, wait);
     };
 
@@ -102,12 +129,14 @@ export const createProjectAutosave = (deps: AutosaveDeps): ProjectAutosave => {
 
     const shouldCaptureThumbnail = (mode: ThumbnailMode): boolean => {
         if (mode === 'skip' || !deps.captureThumbnail || !deps.uploadThumbnail) return false;
+        // A refused save would leave an uploaded thumbnail unused (and Storage refuses it too).
+        if (blocked || (deps.canWrite && !deps.canWrite())) return false;
         if (mode === 'force') return true;
         if (now() - lastThumbnailAt < thumbnailIntervalMs) return false;
         return deps.canCaptureThumbnail ? deps.canCaptureThumbnail() : true;
     };
 
-    const saveNow = ({ thumbnail = 'auto' }: { thumbnail?: ThumbnailMode } = {}): Promise<boolean> => {
+    const save = ({ thumbnail = 'auto' }: { thumbnail?: ThumbnailMode } = {}): Promise<boolean> => {
         clearTimer();
         firstPendingAt = null;
         const projectId = deps.getState().projectId;
@@ -139,6 +168,7 @@ export const createProjectAutosave = (deps: AutosaveDeps): ProjectAutosave => {
 
                 const savedId = await deps.save(buildProjectPayload(state, deps.getMode(), { thumbnailUrl }));
                 savedRevision = Math.max(savedRevision, rev);
+                blocked = false;
 
                 const patch: Partial<DesignState> = { lastSavedAt: now(), saveError: null };
                 if (!projectId && deps.getState().projectId === null) patch.projectId = savedId;
@@ -149,8 +179,14 @@ export const createProjectAutosave = (deps: AutosaveDeps): ProjectAutosave => {
             } catch (err) {
                 console.error('Failed to save the banner:', err);
                 if (deps.getState().projectId === projectId) {
-                    deps.setState({ saveError: 'Save failed. Retrying…' });
-                    if (isDirty()) schedule(retryMs);
+                    if (isPermissionDenied(err)) {
+                        blocked = true;
+                        clearTimer();
+                        deps.setState({ saveError: PERMISSION_LOST_MESSAGE });
+                    } else {
+                        deps.setState({ saveError: 'Save failed. Retrying…' });
+                        if (isDirty()) schedule(retryMs);
+                    }
                 }
                 return false;
             } finally {
@@ -158,6 +194,17 @@ export const createProjectAutosave = (deps: AutosaveDeps): ProjectAutosave => {
                 deps.setState({ isSaving: running > 0 });
             }
         });
+    };
+
+    const saveNow = (options: { thumbnail?: ThumbnailMode } = {}): Promise<boolean> => {
+        // An explicit save is a fresh attempt, even after permission was refused.
+        blocked = false;
+        return save(options);
+    };
+
+    const resume = (): Promise<boolean> => {
+        if (!blocked || !isDirty()) return Promise.resolve(true);
+        return saveNow();
     };
 
     const start = () => {
@@ -168,6 +215,7 @@ export const createProjectAutosave = (deps: AutosaveDeps): ProjectAutosave => {
                 if (prev.projectId && isDirty()) flushState(prev);
                 clearTimer();
                 firstPendingAt = null;
+                blocked = false;
                 revision = 0;
                 savedRevision = 0;
                 return;
@@ -190,5 +238,5 @@ export const createProjectAutosave = (deps: AutosaveDeps): ProjectAutosave => {
         };
     };
 
-    return { start, saveNow, isDirty };
+    return { start, saveNow, isDirty, isBlocked: () => blocked, resume };
 };

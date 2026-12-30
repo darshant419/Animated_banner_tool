@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { AppMode } from '../components/ModeSelect/ModeSelect';
 import { useDesignStore } from '../store/designStore';
 import { createProjectAutosave, type ProjectAutosave, type ThumbnailMode } from '../services/projectAutosave';
-import { saveProjectToFirestore } from '../services/projectService';
+import { canWriteProjects, saveProjectToFirestore } from '../services/projectService';
+import { useAccessStore } from '../access/accessStore';
+import { trackSave } from '../services/pendingSaves';
 import { uploadProjectThumbnail } from '../services/storageService';
 
 const isTypingInField = (): boolean => {
@@ -41,14 +43,21 @@ export const useProjectAutosave = (
             subscribe: (listener) => useDesignStore.subscribe(listener),
             getMode: () => modeRef.current,
             save: saveProjectToFirestore,
+            track: trackSave,
             captureThumbnail: () => captureRef.current(),
             uploadThumbnail: uploadProjectThumbnail,
+            canWrite: canWriteProjects,
             // Capturing briefly resizes the stage, so wait for a quiet moment.
             canCaptureThumbnail: () =>
                 !pointerDown && !useDesignStore.getState().isPlaying && !isTypingInField() && document.visibilityState === 'visible',
         });
         controllerRef.current = controller;
         const stop = controller.start();
+
+        // Access came back (e.g. the Owner turned the person on again): save what auto-save held back.
+        const stopAccess = useAccessStore.subscribe((access, prev) => {
+            if (access.status === 'ready' && prev.status !== 'ready') void controller.resume();
+        });
 
         const onVisibilityChange = () => {
             if (document.visibilityState === 'hidden' && controller.isDirty()) {
@@ -74,6 +83,7 @@ export const useProjectAutosave = (
             window.removeEventListener('pointercancel', onPointerUp, true);
             document.removeEventListener('visibilitychange', onVisibilityChange);
             window.removeEventListener('beforeunload', onBeforeUnload);
+            stopAccess();
             stop();
             controllerRef.current = null;
         };

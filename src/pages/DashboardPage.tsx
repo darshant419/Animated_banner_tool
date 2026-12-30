@@ -18,6 +18,8 @@ import { BANNER_TEMPLATES } from '../templates/emrTemplates';
 import { useTemplateBannerStarter } from '../components/Projects/useTemplateBannerStarter';
 import { navigate } from '../router/hashRouter';
 import { formatRelativeTime } from '../utils/format';
+import { CreatorBadge } from '../components/Projects/CreatorBadge';
+import { LoadError } from '../components/Projects/LoadError';
 
 /**
  * Dashboard home — quick overview of created banners, stored templates and
@@ -29,23 +31,26 @@ export const DashboardPage: React.FC = () => {
     const [templates, setTemplates] = useState<BannerTemplateSummary[]>([]);
     const [assets, setAssets] = useState<FirebaseAsset[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadFailed, setLoadFailed] = useState(false);
 
     const { dialog: newBannerDialog, startFromBuiltIn, startFromSaved } = useTemplateBannerStarter();
 
-    useEffect(() => {
-        const load = async () => {
-            setLoading(true);
-            try {
-                const [projectList, templateList] = await Promise.all([listProjects(), listBannerTemplates()]);
-                setProjects(projectList);
-                setTemplates(templateList);
-            } catch (err) {
-                console.error('Failed to load dashboard data:', err);
-            } finally {
-                setLoading(false);
-            }
-        };
+    const load = async () => {
+        setLoading(true);
+        setLoadFailed(false);
+        try {
+            const [projectList, templateList] = await Promise.all([listProjects(), listBannerTemplates()]);
+            setProjects(projectList);
+            setTemplates(templateList);
+        } catch (err) {
+            console.error('Failed to load dashboard data:', err);
+            setLoadFailed(true);
+        } finally {
+            setLoading(false);
+        }
+    };
 
+    useEffect(() => {
         load();
     }, []);
 
@@ -128,6 +133,8 @@ export const DashboardPage: React.FC = () => {
                             <div className="py-12 flex justify-center text-gray-500">
                                 <Loader2 size={18} className="animate-spin" />
                             </div>
+                        ) : loadFailed ? (
+                            <LoadError onRetry={load} className="py-10" />
                         ) : projects.length === 0 ? (
                             <div className="py-10 text-center">
                                 <p className="text-sm text-gray-400">No banners yet.</p>
@@ -161,6 +168,7 @@ export const DashboardPage: React.FC = () => {
                                             <div className="text-[11px] text-gray-400 mt-0.5">
                                                 {project.canvasWidth}×{project.canvasHeight} · {formatRelativeTime(project.updatedAt)}
                                             </div>
+                                            <CreatorBadge project={project} className="mt-1" />
                                         </div>
                                     </button>
                                 ))}

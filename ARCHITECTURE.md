@@ -451,3 +451,29 @@ src/
 5. **Factory Pattern**: Element creation with default presets
 6. **Template Pattern**: Animation presets as animation definitions
 7. **History Pattern**: Undo/Redo with state snapshots
+
+## Access Layer (PM tool login, Owner / Admin / User)
+
+Only MedTrix staff can use the app. Release steps: `docs/access-release-guide.md`. Design: `docs/superpowers/specs/2026-12-29-pm-login-two-versions-design.md`.
+
+```
+src/access/
+├── permissions.ts   # Levels (owner | admin | user), Member, can(), banner/asset/member checks, email-domain check
+├── owner.ts         # The Owner's email, withOwnerRule, DIRECT_OWNER
+├── accessStore.ts   # Zustand session state, accessMode, resolveAccess, currentActor
+├── session.ts       # PM tool sign-in, remembered person, member listener, joining, safe sign-out
+├── gateView.ts      # Which screen the gate shows (status, route, history)
+├── AccessGate.tsx   # Gate wrapped around the routes
+└── useAccess.ts     # Permission hook for screens
+```
+
+- **Two versions, one codebase:** `VITE_ACCESS_MODE` picks the version. `npm run dev` / `npm run build` give the role-based version. `npm run dev:direct` (reads `.env.direct`) gives the direct version: no sign-in, acting as the Owner. The direct version works only on the dev server; a production build made in direct mode shows an error page instead of the tool.
+- **Sign-in:** email + password sent to the PM tool's login API (`services/pmAuth.ts`). Only `@medtrixhealthcare.com` emails (lowercase compare). On the dev server the request goes through the Vite proxy `/pm-auth` (see `vite.config.ts`); a production build calls the PM tool directly, so the PM tool must allow the site's web address. On success `{ email, name }` is kept in localStorage (`bannerStudio.session`) until Sign out. The password and the PM tool's token are never stored.
+- **`members/{email}` (Firestore):** `name`, `email`, `role` (`owner` | `admin` | `user`), `active` (boolean), `createdAt`, `updatedAt`, `updatedBy`. The record id is the lowercased email (`Member.uid` holds it). The app creates a person's record as an active User on first sign-in. The Owner's email (`owner.ts`) is always an active Owner.
+- **Pages:** `SignInPage`, `AccessMessagePage` (no access, wrong email, check failed, database not set up, direct build) and the Owner-only `PeoplePage` (`memberService.ts` holds the Owner's member writes).
+- **Creator fields on banners:** new banners store `createdById` (the email) and `createdByName`; saves stamp `updatedById` and `updatedByName`. Existing banners have none and show no badge. The name is copied onto the banner, so cards never look up members (`utils/creatorLabel.ts` builds the badge text).
+- **Local mode:** no Firebase settings in a development build means no login, acting as Owner "Local". A production build without settings shows an error page.
+
+### Rules
+
+`firestore.rules` is open (`allow read, write: if true`) for every collection, including `members`. Firebase cannot tell who is signed in (the PM tool does sign-in), so the levels are enforced by the app's screens, not by the database.

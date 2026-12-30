@@ -9,6 +9,7 @@ import {
     Film,
 } from 'lucide-react';
 import { DashboardShell } from '../components/Shell/DashboardShell';
+import { useAccess } from '../access/useAccess';
 import { TemplateThumb } from '../components/Templates/TemplateThumb';
 import {
     listBannerTemplates,
@@ -30,6 +31,8 @@ type TemplateTab = 'saved' | 'built-in';
  * Standard Templates pages.
  */
 export const TemplatesPage: React.FC = () => {
+    const { can } = useAccess();
+    const canDeleteTemplates = can('library.delete');
     const [tab, setTab] = useState<TemplateTab>('saved');
     const [templates, setTemplates] = useState<BannerTemplateSummary[]>([]);
     const [loading, setLoading] = useState(true);
@@ -268,13 +271,15 @@ export const TemplatesPage: React.FC = () => {
                                             >
                                                 <Copy size={13} />
                                             </button>
-                                            <button
-                                                onClick={() => handleDelete(template)}
-                                                className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded"
-                                                title="Delete template"
-                                            >
-                                                <Trash2 size={13} />
-                                            </button>
+                                            {canDeleteTemplates && (
+                                                <button
+                                                    onClick={() => handleDelete(template)}
+                                                    className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded"
+                                                    title="Delete template"
+                                                >
+                                                    <Trash2 size={13} />
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                 </div>

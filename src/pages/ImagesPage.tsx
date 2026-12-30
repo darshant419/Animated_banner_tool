@@ -28,12 +28,15 @@ import { isFirebaseConfigured } from '../services/firebase';
 import { navigate } from '../router/hashRouter';
 import { formatFileSize, formatRelativeTime } from '../utils/format';
 import { pickInList } from '../utils/listSelection';
+import { useAccess } from '../access/useAccess';
+import { canDeleteAsset as memberCanDeleteAsset } from '../access/permissions';
 
 /**
  * Image library — every image/video uploaded for a banner, with the banner it
  * belongs to (mirrors the email builder's Asset Library).
  */
 export const ImagesPage: React.FC = () => {
+    const { member } = useAccess();
     const [assets, setAssets] = useState<FirebaseAsset[]>([]);
     const [bannerNames, setBannerNames] = useState<Record<string, string>>({});
     const [search, setSearch] = useState('');
@@ -122,9 +125,12 @@ export const ImagesPage: React.FC = () => {
     const linkedCount = assets.filter((a) => a.projectId).length;
 
     // Only files still in the library count (others were deleted meanwhile).
-    const selectedAssets = assets.filter((a) => selected.has(a.id));
+    const selectedAssets = assets.filter((a) => selected.has(a.id) && memberCanDeleteAsset(member, a));
     const selecting = selectMode || selectedAssets.length > 0;
-    const allFilteredSelected = filtered.length > 0 && filtered.every((a) => selected.has(a.id));
+    // Only images this person may delete can be selected (shared images are Admin/Owner only).
+    const deletable = useMemo(() => filtered.filter((a) => memberCanDeleteAsset(member, a)), [filtered, member]);
+    const canDeleteAny = useMemo(() => assets.some((a) => memberCanDeleteAsset(member, a)), [assets, member]);
+    const allFilteredSelected = deletable.length > 0 && deletable.every((a) => selected.has(a.id));
 
     const exitSelect = () => {
         setSelectMode(false);
@@ -133,15 +139,15 @@ export const ImagesPage: React.FC = () => {
     };
 
     const togglePick = (id: string, range: boolean) => {
-        setSelected((prev) => pickInList(filtered.map((a) => a.id), prev, id, lastPicked, range));
+        setSelected((prev) => pickInList(deletable.map((a) => a.id), prev, id, lastPicked, range));
         setLastPicked(id);
     };
 
     const toggleSelectAll = () => {
         setSelected((prev) => {
             const next = new Set(prev);
-            if (allFilteredSelected) filtered.forEach((a) => next.delete(a.id));
-            else filtered.forEach((a) => next.add(a.id));
+            if (allFilteredSelected) deletable.forEach((a) => next.delete(a.id));
+            else deletable.forEach((a) => next.add(a.id));
             return next;
         });
     };
@@ -186,12 +192,12 @@ export const ImagesPage: React.FC = () => {
             }
             else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
                 e.preventDefault();
-                setSelected((prev) => new Set([...prev, ...filtered.map((a) => a.id)]));
+                setSelected((prev) => new Set([...prev, ...deletable.map((a) => a.id)]));
             }
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [selecting, filtered]);
+    }, [selecting, deletable]);
 
     return (
         <DashboardShell activePath="/images">
@@ -254,6 +260,7 @@ export const ImagesPage: React.FC = () => {
                     >
                         Used by a banner
                     </button>
+                    {(canDeleteAny || selecting) && (
                     <button
                         onClick={() => (selecting ? exitSelect() : setSelectMode(true))}
                         disabled={!selecting && assets.length === 0}
@@ -268,6 +275,7 @@ export const ImagesPage: React.FC = () => {
                         {selecting ? <X size={12} /> : <CheckSquare size={12} />}
                         {selecting ? 'Cancel' : 'Select'}
                     </button>
+                    )}
                 </div>
 
                 {selecting && (
@@ -280,10 +288,10 @@ export const ImagesPage: React.FC = () => {
                         </span>
                         <button
                             onClick={toggleSelectAll}
-                            disabled={filtered.length === 0 || bulkProgress !== null}
+                            disabled={deletable.length === 0 || bulkProgress !== null}
                             className="text-xs text-gray-300 hover:text-gray-50 underline-offset-2 hover:underline disabled:opacity-40"
                         >
-                            {allFilteredSelected ? 'Deselect all' : `Select all ${filtered.length}`}
+                            {allFilteredSelected ? 'Deselect all' : `Select all ${deletable.length}`}
                         </button>
                         {selectedAssets.length > 0 && (
                             <button
@@ -330,18 +338,20 @@ export const ImagesPage: React.FC = () => {
                             const isVideo = asset.type.startsWith('video/');
                             const bannerName = asset.projectId ? bannerNames[asset.projectId] : undefined;
                             const isPicked = selected.has(asset.id);
+                            const mayDelete = memberCanDeleteAsset(member, asset);
                             return (
                                 <div
                                     key={asset.id}
                                     data-asset-card={asset.id}
-                                    onClick={selecting ? (e) => togglePick(asset.id, e.shiftKey) : undefined}
+                                    onClick={selecting && mayDelete ? (e) => togglePick(asset.id, e.shiftKey) : undefined}
                                     className={`group bg-ui-850 border rounded-xl overflow-hidden transition flex flex-col ${
                                         isPicked
                                             ? 'border-red-500 ring-2 ring-red-500/40'
                                             : 'border-ui-600 hover:border-red-500/60'
-                                    } ${selecting ? 'cursor-pointer select-none' : ''}`}
+                                    } ${selecting && mayDelete ? 'cursor-pointer select-none' : ''}`}
                                 >
                                     <div className="aspect-square bg-ui-900 relative flex items-center justify-center">
+                                        {mayDelete && (
                                         <button
                                             type="button"
                                             onClick={(e) => {
@@ -361,6 +371,7 @@ export const ImagesPage: React.FC = () => {
                                         >
                                             <Check size={12} strokeWidth={3} />
                                         </button>
+                                        )}
                                         {isVideo ? (
                                             <video src={asset.downloadUrl} muted playsInline className="w-full h-full object-cover" />
                                         ) : (
@@ -399,13 +410,15 @@ export const ImagesPage: React.FC = () => {
                                             >
                                                 <Copy size={12} />
                                             </button>
-                                            <button
-                                                onClick={(e) => { e.stopPropagation(); handleDelete(asset); }}
-                                                className="p-1 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded"
-                                                title="Delete image"
-                                            >
-                                                {isDeleting === asset.id ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
-                                            </button>
+                                            {mayDelete && (
+                                                <button
+                                                    onClick={(e) => { e.stopPropagation(); handleDelete(asset); }}
+                                                    className="p-1 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded"
+                                                    title="Delete image"
+                                                >
+                                                    {isDeleting === asset.id ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                 </div>

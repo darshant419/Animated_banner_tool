@@ -11,9 +11,11 @@ import {
 import { isFirebaseConfigured } from '../../services/firebase';
 import { addAssetsToCanvas } from '../ImageLibrary/placeAsset';
 import { openImageLibrary } from '../ImageLibrary/events';
+import { useAccess } from '../../access/useAccess';
 
 export const AssetsPanel: React.FC = () => {
     const projectId = useDesignStore((s) => s.projectId);
+    const { canDeleteAsset } = useAccess();
     const [search, setSearch] = useState('');
     const [assets, setAssets] = useState<FirebaseAsset[]>([]);
     const [uploadingCount, setUploadingCount] = useState(0);
@@ -206,21 +208,23 @@ export const AssetsPanel: React.FC = () => {
                                     <span className="text-[9px] text-white truncate">{asset.name}</span>
                                     {getFileIcon(asset.type)}
                                 </div>
-                                <button
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleDeleteAsset(asset);
-                                    }}
-                                    disabled={isDeleting === asset.id}
-                                    className="absolute top-1 right-1 p-1 bg-red-500/80 text-white rounded hover:bg-red-500 transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-50"
-                                    title="Delete from Storage"
-                                >
-                                    {isDeleting === asset.id ? (
-                                        <Loader2 size={10} className="animate-spin" />
-                                    ) : (
-                                        <X size={10} />
-                                    )}
-                                </button>
+                                {canDeleteAsset({ projectId: asset.projectId ?? projectId ?? undefined }) && (
+                                    <button
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleDeleteAsset(asset);
+                                        }}
+                                        disabled={isDeleting === asset.id}
+                                        className="absolute top-1 right-1 p-1 bg-red-500/80 text-white rounded hover:bg-red-500 transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-50"
+                                        title="Delete from Storage"
+                                    >
+                                        {isDeleting === asset.id ? (
+                                            <Loader2 size={10} className="animate-spin" />
+                                        ) : (
+                                            <X size={10} />
+                                        )}
+                                    </button>
+                                )}
                             </div>
                         ))}
                     </div>

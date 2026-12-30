@@ -8,6 +8,8 @@ import { TemplatesPage } from './pages/TemplatesPage';
 import { ImagesPage } from './pages/ImagesPage';
 import { NewBannerPage } from './pages/NewBannerPage';
 import { BuilderPage } from './pages/BuilderPage';
+import { PeoplePage } from './pages/PeoplePage';
+import { AccessGate } from './access/AccessGate';
 
 /**
  * App routes (hash based so the static build works on any host):
@@ -21,10 +23,21 @@ import { BuilderPage } from './pages/BuilderPage';
  *   #/new              pick a workflow + name for a new banner (creates the project)
  *   #/builder          redirects to #/new (every banner is a named project)
  *   #/builder/:id      editor for a banner project (auto-saves)
+ *
+ * Every route sits behind the access gate: nothing mounts or loads until the
+ * signed-in person's access is ready (or the app runs in local mode).
  */
 function App() {
   const { path } = useHashRoute();
 
+  return (
+    <AccessGate path={path}>
+      <Routes path={path} />
+    </AccessGate>
+  );
+}
+
+function Routes({ path }: { path: string }) {
   const previewMatch = matchPath(path, '/banners/:id/preview');
   if (previewMatch) {
     return <BannerPreviewPage key={previewMatch.id} id={previewMatch.id} />;
@@ -47,6 +60,8 @@ function App() {
       return <TemplatesPage />;
     case '/images':
       return <ImagesPage />;
+    case '/people':
+      return <PeoplePage />;
     case '/new':
       return <NewBannerPage />;
     case '/builder':

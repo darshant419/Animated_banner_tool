@@ -16,7 +16,7 @@ export const useClientList = (extra: string[] = []): string[] => {
             .then((projects) => {
                 if (!cancelled) setProjectClients(projects.map((p) => p.client || '').filter(Boolean));
             })
-            .catch(() => undefined);
+            .catch((err) => console.warn('Could not load the clients used by banners:', err));
         return () => {
             cancelled = true;
         };

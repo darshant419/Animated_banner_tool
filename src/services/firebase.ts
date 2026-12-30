@@ -1,11 +1,7 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getFirestore, initializeFirestore, type Firestore, type FirestoreSettings } from 'firebase/firestore';
 import { getStorage, type FirebaseStorage } from 'firebase/storage';
-
-const cleanEnv = (val?: string) => {
-    if (!val) return '';
-    return val.trim().replace(/^["']|["',]+$/g, '').trim();
-};
+import { cleanEnv } from './env';
 
 const firebaseConfig = {
     apiKey: cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY),

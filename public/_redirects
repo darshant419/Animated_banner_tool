@@ -1,0 +1,3 @@
+# Sign-in: forward /pm-auth to the PM tool's API (200 = Netlify fetches it for the
+# browser, so the PM tool's allowed-address list doesn't block the hosted site).
+/pm-auth/*  https://projectmanagement.medtrixhealthcare.com/pmtoolAPI_pub/:splat  200

@@ -21,6 +21,12 @@ service cloud.firestore {
       allow read, write: if true; // In production, replace with: if request.auth != null
     }
 
+    // Members (People page). Banner Studio signs people in through the PM tool, so
+    // Firebase cannot tell who is who: Owner / Admin / User levels are enforced by the app.
+    match /members/{memberId} {
+      allow read, write: if true;
+    }
+
     // Templates Collection
     match /templates/{templateId} {
       allow read: if true;

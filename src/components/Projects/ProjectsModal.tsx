@@ -23,6 +23,9 @@ import {
 import { isFirebaseConfigured } from '../../services/firebase';
 import { useDesignStore } from '../../store/designStore';
 import { navigate } from '../../router/hashRouter';
+import { CreatorBadge } from './CreatorBadge';
+import { LoadError } from './LoadError';
+import { useAccess } from '../../access/useAccess';
 
 interface ProjectsModalProps {
     isOpen: boolean;
@@ -30,10 +33,12 @@ interface ProjectsModalProps {
 }
 
 export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose }) => {
+    const { canDeleteBanner } = useAccess();
     const activeProjectId = useDesignStore((s) => s.projectId);
 
     const [projects, setProjects] = useState<ProjectSummary[]>([]);
     const [loading, setLoading] = useState(false);
+    const [loadFailed, setLoadFailed] = useState(false);
     const [actionLoading, setActionLoading] = useState<string | null>(null);
     const [search, setSearch] = useState('');
     const [selectedTab, setSelectedTab] = useState<'all' | 'animated' | 'emr'>('all');
@@ -42,11 +47,13 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
 
     const fetchProjects = async () => {
         setLoading(true);
+        setLoadFailed(false);
         try {
             const list = await listProjects();
             setProjects(list);
         } catch (err) {
             console.error('Failed to load projects list:', err);
+            setLoadFailed(true);
         } finally {
             setLoading(false);
         }
@@ -209,6 +216,8 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
                             <Loader2 size={32} className="animate-spin text-red-500 mb-3" />
                             <p className="text-sm">Fetching banner projects...</p>
                         </div>
+                    ) : loadFailed ? (
+                        <LoadError onRetry={fetchProjects} className="py-20" />
                     ) : filtered.length === 0 ? (
                         <div className="text-center py-20 text-gray-500">
                             <Layout size={48} className="mx-auto mb-3 opacity-30" />
@@ -288,6 +297,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
                                                         <Clock size={10} /> {formatDate(project.updatedAt)}
                                                     </span>
                                                 </div>
+                                                <CreatorBadge project={project} className="mt-1.5" />
                                             </div>
 
                                             {/* Action Buttons */}
@@ -299,13 +309,15 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({ isOpen, onClose })
                                                 >
                                                     <Copy size={13} />
                                                 </button>
-                                                <button
-                                                    onClick={(e) => handleDeleteProject(e, project)}
-                                                    className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded"
-                                                    title="Delete banner"
-                                                >
-                                                    <Trash2 size={13} />
-                                                </button>
+                                                {canDeleteBanner(project) && (
+                                                    <button
+                                                        onClick={(e) => handleDeleteProject(e, project)}
+                                                        className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded"
+                                                        title="Delete banner"
+                                                    >
+                                                        <Trash2 size={13} />
+                                                    </button>
+                                                )}
                                             </div>
                                         </div>
                                     </div>
